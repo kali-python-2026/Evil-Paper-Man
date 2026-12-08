@@ -46,7 +46,7 @@ cbuffer ConstantBuffer : register(b0, space1)
     float4 xExtra;
     // 风摆：x = 累计时间(秒), y = 尖端最大摆幅(世界单位, 0 表示不摆), z = 角速度, w = 风向角
     float4 xWind;
-    // 分件（LUCE_PD）：枢轴（cell 归一化，v 向上）+ CPU 预算好的 cos/sin
+    // 分件（CUTEKALI_PD）：枢轴（cell 归一化，v 向上）+ CPU 预算好的 cos/sin
     float4 pdPiv;
     // 分件：x = 1 表示这一块随角度旋转。标志位必须走 space1：VS 读片元的 space3 会让 PSO 创建失败
     float4 pdAux;
@@ -111,7 +111,7 @@ cbuffer PsConstants : register(b0, space3)
     float4 cShape4;     // 右眼底边：A.xy / B.xy
     float4 cProbe;      // x=虚拟相机到平面的距离 D, y=sinφ, z=cosφ, w 留空（φ>0 = 相机在下方往上看 = 仰视）
 
-    // ---- 体积雾（LUCE_VOLFOG=1）：x=启用(0/1), y=密度(每单位), z=灯光散射强度, w=高度衰减(每单位 y) ----
+    // ---- 体积雾（CUTEKALI_VOLFOG=1）：x=启用(0/1), y=密度(每单位), z=灯光散射强度, w=高度衰减(每单位 y) ----
     // cFog.x < 0.5 时片元完全走原来的「一次距离 lerp」，输出逐像素和加这个功能之前一致。
     float4 cFog;
     // ---- 雾的环境散射色：rgb=场景环境色(线性, 半球辐照度), w=散射强度 ----
@@ -434,7 +434,7 @@ static const float3 SKY_GROUND  = float3(0.34f, 0.40f, 0.48f);
 static const float  FOG_START = 30.0f;
 static const float  FOG_END   = 90.0f;
 
-// ================= 体积雾（LUCE_VOLFOG=1）=================
+// ================= 体积雾（CUTEKALI_VOLFOG=1）=================
 // 和上面那条「一次 lerp」并行的一条路：从片元沿视线走向相机，固定 8 步累积消光 + 单次散射。
 // 每步把采样点投到聚光灯 shadow map 里判断是否被遮挡 —— 遮挡处只有环境散射、出遮挡才有光柱，
 // 这就是 light shaft 的来源。没有 froxel、没有 3D 纹理、不需要 compute：全部在一个前向 pass 里做完。
@@ -926,7 +926,7 @@ float4 ps_main(VSOutput input) : SV_TARGET
         if (vi < 0) vi = 0;
         if (vi > 2) vi = 2;
         const int VIEW_BASE = vi * LPV;
-        // cProbe.y 的 bit0 = 镜像、bit1 = 预烘最终图（LUCE_SDFFINAL=1）
+        // cProbe.y 的 bit0 = 镜像、bit1 = 预烘最终图（CUTEKALI_SDFFINAL=1）
         const int viewFlags = (int)floor(cProbe.y + 0.5f);
         const bool bMirror = (viewFlags & 1) != 0;
         const bool bFinal  = (viewFlags & 2) != 0;
@@ -963,7 +963,7 @@ float4 ps_main(VSOutput input) : SV_TARGET
 
         if (bFinal)
         {
-            // 预烘最终图（LUCE_SDFFINAL=1）：640×960、每视图一格，颜色/墨线/AA 全部离线算好，一次采样
+            // 预烘最终图（CUTEKALI_SDFFINAL=1）：640×960、每视图一格，颜色/墨线/AA 全部离线算好，一次采样
             // 分件模式（viewFlags bit2）：图集换成 paperdoll_atlas.png，2×2 里塞 body/arm/sash 三层，
             // 层号走 cProbe.w；手臂那层先绕肩枢轴在"cell 像素"空间里旋转，再采样。
             // 采样坐标：分件模式直接用 CPU 按 json 填好的图集矩形；老路径仍按视图选 2×2 的某一格。
@@ -1029,7 +1029,7 @@ float4 ps_main(VSOutput input) : SV_TARGET
         if (vi < 0) vi = 0;
         if (vi > 2) vi = 2;
         const int VIEW_BASE = vi * LPV;
-        // cProbe.y 的 bit0 = 镜像、bit1 = 预烘最终图（LUCE_SDFFINAL=1）
+        // cProbe.y 的 bit0 = 镜像、bit1 = 预烘最终图（CUTEKALI_SDFFINAL=1）
         const int viewFlags = (int)floor(cProbe.y + 0.5f);
         const bool bMirror = (viewFlags & 1) != 0;
         const bool bFinal  = (viewFlags & 2) != 0;
@@ -1646,7 +1646,7 @@ float4 ps_main(VSOutput input) : SV_TARGET
     lit = LinearToSRGB(lit); // 输出 gamma：线性色值编码到 sRGB 供显示器显示
 
     // ---- 线性雾：远处渐隐到天空地平线色，让 50×50 地块的边化进天空（近处完全不受影响）----
-    // LUCE_VOLFOG=1 时这里换成 8 步体积积分（见 VolFogApply），否则逐像素和旧版一致
+    // CUTEKALI_VOLFOG=1 时这里换成 8 步体积积分（见 VolFogApply），否则逐像素和旧版一致
     {
         float dCam = length(cEyePos.xyz - input.wPos);
         float fogT = saturate((dCam - FOG_START) / (FOG_END - FOG_START));

@@ -16,7 +16,7 @@
 //   §8 主渲染帧              RenderFrame —— shadow pass → 主 pass（背景 → 描边壳 → 本体 → UI）
 //
 // 几条贯穿全文件的约定，先记住能省很多事：
-//   * 一切"开关"都走环境变量（LUCE_NPR / LUCE_VOLFOG / LUCE_SDFFINAL …），
+//   * 一切"开关"都走环境变量（CUTEKALI_NPR / CUTEKALI_VOLFOG / CUTEKALI_SDFFINAL …），
 //     且一律在**启动时**读一次（包在 static lambda 里），运行期改不了 —— 想 A/B 只能重启。
 //   * 一切"调试通道"都不写盘、不改默认值，只在本次进程内有效（g_nprHotOn 这类）。
 //   * 所有可能为空的 GPU 资源（贴图 / 缓冲）在绑定前都必须判空：
@@ -127,7 +127,7 @@ struct alignas(16) PsConstants // ps 常量
     // ---- ramp 图集档位：x=0 关（解析式）/1 行0~3（复刻，验通路）/2 行4~7（分区色相） ----
     // z = material 15 家族的变体号（0 石头 / 1 木头 / 2 陶 / 3 铁 / 4 树叶），其余材质为 0；w 留空
     DirectX::XMFLOAT4 npr2;
-    // 分件（LUCE_PD）：本部件的图集 UV 矩形 (u0, v0, du, dv)，由 json 的 rect 归一化得到（只给片元读）
+    // 分件（CUTEKALI_PD）：本部件的图集 UV 矩形 (u0, v0, du, dv)，由 json 的 rect 归一化得到（只给片元读）
     DirectX::XMFLOAT4 pdRect;
 };
 
@@ -453,46 +453,46 @@ namespace EnGine
     inline CONSTANT float MODEL_MOVE_LIMIT = 3.6f;   // 位移上限：地面 9×9，别走出草方块
     inline CONSTANT float MODEL_TURN_SPEED = 2.0f;   // ＋ / － 旋转速度（弧度/秒，约 115°/秒）
 
-    // ========== 露切帧图示例（Q / E 换格子）==========
+    // ========== CuteKali 帧图示例（Q / E 换格子）==========
     // 素材是 D:\\Evil Paper Man\frames\0..102.png（103 张带透明通道的帧图），离线拼成一张 8 列 × 13 行的图集
     // textures/luce_frames.png。原图一张没动、没删，游戏里只用这张拼好的图集。
     // 渲染上只有一块 material 14 的纸片：Q / E 改的只是"这一帧采样哪一格"，不换贴图、不重传显存。
-    inline CONSTANT int   LUCE_FRAME_COUNT = 103;      // 总帧数
-    inline CONSTANT int   LUCE_FRAME_COLS  = 8;        // 图集列数
-    inline CONSTANT int   LUCE_FRAME_ROWS  = 13;       // 图集行数（8×13 = 104 格，用掉 103 格）
-    inline CONSTANT float LUCE_FRAME_STEP  = 0.10f;    // 按住时每 100ms 切一张（约 10 张/秒，103 张走完约 10 秒）
-    inline int   g_luceFrameIndex = 0;                 // 当前显示的帧号
-    inline float g_luceFrameTimer = 0.0f;              // 距下一张还差多少秒
-    inline int   g_luceFrameDir   = 0;                 // -1 = Q 按住（0→102→101…倒着切），+1 = E 按住（0→1→2…正着切），0 = 松开
-    inline int   g_luceFrameHold  = 0;                 // 当前是否有一个换帧键正被按住（防止 Q/E 同时按互相打架）
-    inline SDL_GPUTexture* g_luceFrameTexture = EMPTYPOINTER;   // 帧图集（3136×7644）
+    inline CONSTANT int   CUTEKALI_FRAME_COUNT = 103;      // 总帧数
+    inline CONSTANT int   CUTEKALI_FRAME_COLS  = 8;        // 图集列数
+    inline CONSTANT int   CUTEKALI_FRAME_ROWS  = 13;       // 图集行数（8×13 = 104 格，用掉 103 格）
+    inline CONSTANT float CUTEKALI_FRAME_STEP  = 0.10f;    // 按住时每 100ms 切一张（约 10 张/秒，103 张走完约 10 秒）
+    inline int   g_cuteKaliFrameIndex = 0;                 // 当前显示的帧号
+    inline float g_cuteKaliFrameTimer = 0.0f;              // 距下一张还差多少秒
+    inline int   g_cuteKaliFrameDir   = 0;                 // -1 = Q 按住（0→102→101…倒着切），+1 = E 按住（0→1→2…正着切），0 = 松开
+    inline int   g_cuteKaliFrameHold  = 0;                 // 当前是否有一个换帧键正被按住（防止 Q/E 同时按互相打架）
+    inline SDL_GPUTexture* g_cuteKaliFrameTexture = EMPTYPOINTER;   // 帧图集（3136×7644）
 
     // 帧号 → 图集格子：x,y = 格子左上角的 UV，z = 格宽，w = -格高（负号 = 竖着翻）。
     // 方片自己的 uv.y = 0 在脚底、1 在头顶，而贴图的 v 轴是"往下走"（图集第 0 行贴在上面），
     // 所以 v 方向要给负的步长，脚底才对到格子的下沿。不这么写整个人是倒立贴上去的（实测过）。
-    inline DirectX::XMFLOAT4 LuceFrameCell(int index)
+    inline DirectX::XMFLOAT4 CuteKaliFrameCell(int index)
     {
         if (index < 0) index = 0;
-        if (index >= LUCE_FRAME_COUNT) index = LUCE_FRAME_COUNT - 1;
-        const float cw = 1.0f / (float)LUCE_FRAME_COLS;
-        const float ch = 1.0f / (float)LUCE_FRAME_ROWS;
-        const int col = index % LUCE_FRAME_COLS;
-        const int row = index / LUCE_FRAME_COLS;
+        if (index >= CUTEKALI_FRAME_COUNT) index = CUTEKALI_FRAME_COUNT - 1;
+        const float cw = 1.0f / (float)CUTEKALI_FRAME_COLS;
+        const float ch = 1.0f / (float)CUTEKALI_FRAME_ROWS;
+        const int col = index % CUTEKALI_FRAME_COLS;
+        const int row = index / CUTEKALI_FRAME_COLS;
         return DirectX::XMFLOAT4((float)col * cw, (float)(row + 1) * ch, cw, -ch);
     }
 
     // 按住 Q / E 时按固定节拍推进帧号；松开后 dir=0 直接返回，画面就停在松开那一刻的那一张。
-    inline void UpdateLuceFrame(float dt)
+    inline void UpdateCuteKaliFrame(float dt)
     {
-        if (g_luceFrameDir == 0 || dt <= 0.0f) return;
-        g_luceFrameTimer += dt;
-        while (g_luceFrameTimer >= LUCE_FRAME_STEP)
+        if (g_cuteKaliFrameDir == 0 || dt <= 0.0f) return;
+        g_cuteKaliFrameTimer += dt;
+        while (g_cuteKaliFrameTimer >= CUTEKALI_FRAME_STEP)
         {
-            g_luceFrameTimer -= LUCE_FRAME_STEP;
-            g_luceFrameIndex = (g_luceFrameIndex + g_luceFrameDir + LUCE_FRAME_COUNT) % LUCE_FRAME_COUNT;
-            // 逐帧日志默认关；排查"到底切了哪些张"时设环境变量 LUCE_FRAME_LOG=1 打开
-            static const bool frameLog = (std::getenv("LUCE_FRAME_LOG") != nullptr);
-            if (frameLog) SDL_Log("[frame] -> %d", g_luceFrameIndex);
+            g_cuteKaliFrameTimer -= CUTEKALI_FRAME_STEP;
+            g_cuteKaliFrameIndex = (g_cuteKaliFrameIndex + g_cuteKaliFrameDir + CUTEKALI_FRAME_COUNT) % CUTEKALI_FRAME_COUNT;
+            // 逐帧日志默认关；排查"到底切了哪些张"时设环境变量 CUTEKALI_FRAME_LOG=1 打开
+            static const bool frameLog = (std::getenv("CUTEKALI_FRAME_LOG") != nullptr);
+            if (frameLog) SDL_Log("[frame] -> %d", g_cuteKaliFrameIndex);
         }
     }
 
@@ -522,7 +522,7 @@ namespace EnGine
 
     // ========== 世界时间（整个世界里唯一的一只钟） ==========
     // 所有"会随时间变的东西"都只认这一个时钟：高草随风摆、史莱姆呼吸、走路相位、
-    // 怪物扣血、露切回血，将来还有昼夜循环的光照/天色。它只在"世界在跑"的时候推进 ——
+    // 怪物扣血、CuteKali 回血，将来还有昼夜循环的光照/天色。它只在"世界在跑"的时候推进 ——
     // 游戏内齿轮面板（存档 / 读档）一开 = 时间暂停，上面这些全部定格，但渲染照常出帧。
     // 用 double 是为了长时间跑档不丢精度（float 在 10 万秒之后一步就只有 0.0078 秒了）。
     inline double g_worldTime   = 0.0;      // 世界时间（秒，从进入世界开始累加）
@@ -531,7 +531,7 @@ namespace EnGine
 
     // 主循环每帧调一次：返回"这一帧世界走了多少秒"。暂停时返回 0，下游全部拿它当 dt 用，
     // 所以不需要在每个系统里各写一遍 if (暂停)。返回 0 时下面的东西自然一动不动：
-    // UpdateCameraMove / UpdateModelMove / UpdateLuceFrame / UpdateProbePitch、史莱姆呼吸、回血。
+    // UpdateCameraMove / UpdateModelMove / UpdateCuteKaliFrame / UpdateProbePitch、史莱姆呼吸、回血。
     inline float AdvanceWorldTime(float dtReal)
     {
         if (dtReal < 0.0f) dtReal = 0.0f;
@@ -614,7 +614,7 @@ namespace EnGine
     inline void UpdateOrbitCam(float dt)
     {
         // 首帧：把当前机位相对目标的水平方位记下来（之后只改高度，不绕着转）；
-        // 同时允许用环境变量 LUCE_ORBIT_PHI 直接钉一个仰角（截图自检用，正常玩不必设）
+        // 同时允许用环境变量 CUTEKALI_ORBIT_PHI 直接钉一个仰角（截图自检用，正常玩不必设）
         static bool inited = false;
         if (!inited)
         {
@@ -624,15 +624,15 @@ namespace EnGine
             if (len < 1e-3f) { dx = 0.0f; dz = 1.0f; len = 1.0f; }
             g_orbitNx = dx / len;
             g_orbitNz = dz / len;
-            const char* s = SDL_getenv("LUCE_ORBIT_PHI");
+            const char* s = SDL_getenv("CUTEKALI_ORBIT_PHI");
             if (s && *s)
             {
                 g_orbitPhi = (float)std::atof(s);
                 g_orbitOn  = true;
             }
-            // LUCE_ORBIT_AZ：绝对水平方位角（度）。AZ=0 表示相机放在她正前方（+Z），
+            // CUTEKALI_ORBIT_AZ：绝对水平方位角（度）。AZ=0 表示相机放在她正前方（+Z），
             // 90 表示相机挪到她的 +X 侧。只用于截图自检三视图切换，正常玩不必设。
-            const char* az = SDL_getenv("LUCE_ORBIT_AZ");
+            const char* az = SDL_getenv("CUTEKALI_ORBIT_AZ");
             if (az && *az)
             {
                 const float a = (float)std::atof(az) * 3.14159265f / 180.0f;
@@ -642,13 +642,13 @@ namespace EnGine
             }
         }
 
-        // 自检：LUCE_ORBIT_SWEEP=<度/秒> 让机位匀速绕角色水平转（可负数），用来验收切图迟滞。
+        // 自检：CUTEKALI_ORBIT_SWEEP=<度/秒> 让机位匀速绕角色水平转（可负数），用来验收切图迟滞。
         // 正常玩不必设；键鼠注入在这台机上不生效，只能靠这个模拟"人在绕着看"。
         {
             static float s_azAng = 0.0f;
             static bool  s_azInit = false;
             if (!s_azInit) { s_azInit = true; s_azAng = std::atan2(g_orbitNx, g_orbitNz); }
-            const char* sw = SDL_getenv("LUCE_ORBIT_SWEEP");
+            const char* sw = SDL_getenv("CUTEKALI_ORBIT_SWEEP");
             if (sw && *sw)
             {
                 s_azAng += (float)std::atof(sw) * 3.14159265f / 180.0f * dt;
@@ -803,8 +803,8 @@ namespace EnGine
             if (turnRight) g_keyE = isDown;
             if (turnLeft)  g_keyQ = isDown;
 
-            // 露切帧图示例：按住 Q 倒着切（0 → 102 → 101 …），按住 E 正着切（0 → 1 → 2 …）。
-            // 按下那一刻先归位到 0.png，之后按 LUCE_FRAME_STEP 的节拍一张一张走；松开就停在当前那张。
+            // CuteKali 帧图示例：按住 Q 倒着切（0 → 102 → 101 …），按住 E 正着切（0 → 1 → 2 …）。
+            // 按下那一刻先归位到 0.png，之后按 CUTEKALI_FRAME_STEP 的节拍一张一张走；松开就停在当前那张。
             const bool frameDownQ = (e.key.scancode == SDL_SCANCODE_Q) || (e.key.key == SDLK_Q);
             const bool frameDownE = (e.key.scancode == SDL_SCANCODE_E) || (e.key.key == SDLK_E);
             if (frameDownQ || frameDownE)
@@ -813,28 +813,28 @@ namespace EnGine
                 // 按下：只有在"这个键本来没按着"时才算一次新的换帧序列。
                 // 按住不放时系统会一直发重复的 KEY_DOWN（repeat 标记，有的输入路径还不带标记），
                 // 那些重复事件必须忽略 —— 否则每次都把帧号打回 0.png，看起来就像"只切了几张又回去了"。
-                const bool freshPress = isDown && !e.key.repeat && (g_luceFrameHold != wantDir);
+                const bool freshPress = isDown && !e.key.repeat && (g_cuteKaliFrameHold != wantDir);
                 if (isDown)
                 {
                     if (!freshPress) { /* 重复事件：什么都不做，序列继续往前跑 */ }
                     else
                     {
-                        g_luceFrameHold  = wantDir;
-                        g_luceFrameDir   = wantDir;
+                        g_cuteKaliFrameHold  = wantDir;
+                        g_cuteKaliFrameDir   = wantDir;
                         // 重按不再回到 0.png：从当前显示的这一张继续往前/往后切。
                         // 只有第一次按（还没切过任何一张）才是 0.png。
-                        g_luceFrameTimer = 0.0f;
-                        SDL_Log("[frame] Q/E 换帧：%s，从 %d 继续", frameDownQ ? "倒序" : "正序", g_luceFrameIndex);
+                        g_cuteKaliFrameTimer = 0.0f;
+                        SDL_Log("[frame] Q/E 换帧：%s，从 %d 继续", frameDownQ ? "倒序" : "正序", g_cuteKaliFrameIndex);
                     }
                 }
                 else
                 {
                     // 只认"当前按着的那个键松开"，另一个键（如果同时按了）松开不该停掉正在跑的序列
-                    if (g_luceFrameHold == wantDir)
+                    if (g_cuteKaliFrameHold == wantDir)
                     {
-                        g_luceFrameDir  = 0;
-                        g_luceFrameHold = 0;
-                        SDL_Log("[frame] 停在 %d.png", g_luceFrameIndex);
+                        g_cuteKaliFrameDir  = 0;
+                        g_cuteKaliFrameHold = 0;
+                        SDL_Log("[frame] 停在 %d.png", g_cuteKaliFrameIndex);
                     }
                 }
             }
@@ -998,8 +998,8 @@ namespace EnGine
         return invT;
     }
 
-    // ========== 露切分件（paperdoll parts）==========
-    // LUCE_PD=1：色块角色改由「身体 / 手臂 / 绶带条」三块共面竖板拼出来，同位置三个实例，
+    // ========== CuteKali 分件（paperdoll parts）==========
+    // CUTEKALI_PD=1：色块角色改由「身体 / 手臂 / 绶带条」三块共面竖板拼出来，同位置三个实例，
     //            按实例表顺序叠（body → arm → sash）；手臂那一块在片元里绕肩枢轴做 2D 旋转。
     //            图集换成 paperdoll_atlas.png（2×2：body / arm / sash / 空）。
     // 默认关，整条老路径（单块正片 + 补面层）不受影响。
@@ -1110,18 +1110,18 @@ namespace EnGine
     inline bool PdParts()
     {
         static const bool s_on = [] {
-            const char* e = std::getenv("LUCE_PD");
-            return e ? (std::atoi(e) != 0) : true;   // 分件默认开；LUCE_PD=0 退回单块正片
+            const char* e = std::getenv("CUTEKALI_PD");
+            return e ? (std::atoi(e) != 0) : true;   // 分件默认开；CUTEKALI_PD=0 退回单块正片
         }();
         return s_on;
     }
 
-    // LUCE_PD_ANIM=1：手臂按 θ(t) = -A·(1-cos(2πt/T))/2 连续摆动（T=992ms，A=|LUCE_PD_ANGLE|），
-    //                 与离线 loop_c_smooth.gif 同一条曲线；不开则用 LUCE_PD_ANGLE 的静态角度。
+    // CUTEKALI_PD_ANIM=1：手臂按 θ(t) = -A·(1-cos(2πt/T))/2 连续摆动（T=992ms，A=|CUTEKALI_PD_ANGLE|），
+    //                 与离线 loop_c_smooth.gif 同一条曲线；不开则用 CUTEKALI_PD_ANGLE 的静态角度。
     inline bool PdAnim()
     {
         static const bool s_on = [] {
-            const char* e = std::getenv("LUCE_PD_ANIM");
+            const char* e = std::getenv("CUTEKALI_PD_ANIM");
             return e && std::atoi(e) != 0;
         }();
         return s_on;
@@ -1131,7 +1131,7 @@ namespace EnGine
     inline float PdAngle()
     {
         static const float s_deg = [] {
-            const char* e = std::getenv("LUCE_PD_ANGLE");
+            const char* e = std::getenv("CUTEKALI_PD_ANGLE");
             return e ? (float)std::atof(e) : 0.0f;   // 默认 0：静置即不摆（-16 会永久露补画脏色）
         }();
         if (!PdAnim()) return s_deg;
@@ -1142,7 +1142,7 @@ namespace EnGine
         const float ph   = tsec / T * 6.28318530718f;                 // 2πt/T
         const float amp  = (s_deg < 0.0f ? -s_deg : s_deg);           // 振幅 = |静态角|
         const float half = amp * 0.5f * (1.0f - std::cos(ph));        // 0 → amp → 0
-        return (s_deg < 0.0f) ? -half : half;                         // 符号跟随 LUCE_PD_ANGLE
+        return (s_deg < 0.0f) ? -half : half;                         // 符号跟随 CUTEKALI_PD_ANGLE
     }
 
     // ========== 每帧常量：MVP + 法线矩阵（model 按传入实例生成） ==========
@@ -1233,9 +1233,9 @@ namespace EnGine
                 cb.pdAux = DirectX::XMFLOAT4(part.rot ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
                 // 符号：几何旋转在「x 向右 / y 向上」的板平面里转，默认取 −1 让 θ<0 = 手臂后摆，
                 // 与老路径（采样坐标旋转）实测方向一致：老 PD0→PD16 手臂质心 −17.3 px，这里 −7.8 px（同向）。
-                // LUCE_PD_GEOSIGN=1 可现场翻向，不用重编 shader。
+                // CUTEKALI_PD_GEOSIGN=1 可现场翻向，不用重编 shader。
                 static const float s_geo = [] {
-                    const char* e = std::getenv("LUCE_PD_GEOSIGN");
+                    const char* e = std::getenv("CUTEKALI_PD_GEOSIGN");
                     return (e && std::atof(e) > 0.0) ? 1.0f : -1.0f;
                 }();
                 const float angDeg = part.rot ? PdAngle() * s_geo : 0.0f;
@@ -1247,10 +1247,10 @@ namespace EnGine
         }
         else if (inst.material == 13)
         {
-            // 后退量可调：LUCE_BACK_DZ（米）。0.08 太厚、侧边会露出一圈明显暗边；
+            // 后退量可调：CUTEKALI_BACK_DZ（米）。0.08 太厚、侧边会露出一圈明显暗边；
             // 0.02~0.04 才是"纸板厚度"该有的量级（仰视时 ≈2~6 像素）。
             static const float s_backDz = [] {
-                const char* e = std::getenv("LUCE_BACK_DZ");
+                const char* e = std::getenv("CUTEKALI_BACK_DZ");
                 return e ? (float)std::atof(e) : 0.02f;
             }();
             cb.xExtra.w = 3.0f;
@@ -1258,14 +1258,14 @@ namespace EnGine
         }
         else if (inst.material == 14)
         {
-            // 露切帧图：和色块角色同一块方片，也用"竖直立板"口径（w = 2），仰视时按真实透视压缩
+            // CuteKali 帧图：和色块角色同一块方片，也用"竖直立板"口径（w = 2），仰视时按真实透视压缩
             cb.xExtra.w = 2.0f;
         }
-        // 自检开关：LUCE_BILLBOARD 把角色也变成"完全贴屏"的公告板（w=1），
+        // 自检开关：CUTEKALI_BILLBOARD 把角色也变成"完全贴屏"的公告板（w=1），
         // 用来分离"竖直板几何算错"和"图集/视图选错"两类问题
-        if (std::getenv("LUCE_BILLBOARD") && (inst.material == 12 || inst.material == 13))
+        if (std::getenv("CUTEKALI_BILLBOARD") && (inst.material == 12 || inst.material == 13))
             cb.xExtra.w = 1.0f;
-        if (std::getenv("LUCE_PSDEBUG") && inst.material == 12) cb.xExtra.x = -1234.0f;   // VS 自检通道
+        if (std::getenv("CUTEKALI_PSDEBUG") && inst.material == 12) cb.xExtra.x = -1234.0f;   // VS 自检通道
 
         // 风摆：只有高草丛（shape 8 静态摆的几丛 / shape 12 世界里合批的那批）吃这份参数，
         // 其余实例 y 分量为 0，着色器里 if 不进去，行为完全不变
@@ -1402,7 +1402,7 @@ namespace EnGine
         //   角速度 ≥ 4°/s        → 立刻切（跳变被运动掩盖）
         //   偏离当前档中心 > 40° → 强制切（避免长期错档，慢速摇一圈也不会一直正面）
         //   其余情况保持当前档   → 静止/慢转时绝不切图
-        // LUCE_HYST_OFF=1 关掉迟滞（A/B 对照）；LUCE_HYST_DBG=1 打切换日志。
+        // CUTEKALI_HYST_OFF=1 关掉迟滞（A/B 对照）；CUTEKALI_HYST_DBG=1 打切换日志。
         static float s_lastDeg = deg;
         static Uint64 s_lastMs = SDL_GetTicks();
         const Uint64 now = SDL_GetTicks();
@@ -1431,7 +1431,7 @@ namespace EnGine
         }
         const float wDegPerSec = srt[2];
 
-        const bool hystOff = SDL_getenv("LUCE_HYST_OFF") != nullptr;
+        const bool hystOff = SDL_getenv("CUTEKALI_HYST_OFF") != nullptr;
         if (s_vi < 0) { s_vi = k; s_mir = mir; }        else if (k != s_vi || mir != s_mir)
         {
             const float dev = std::fabs(a - (float)s_vi * 45.0f);
@@ -1439,7 +1439,7 @@ namespace EnGine
             const bool farOff = dev > 40.0f;
             if (hystOff || fast || farOff)
             {
-                if (SDL_getenv("LUCE_HYST_DBG"))
+                if (SDL_getenv("CUTEKALI_HYST_DBG"))
                     std::fprintf(stderr, "[hyst] deg=%.1f w=%.1f vi %d->%d mir %d->%d (%s)\n",
                         deg, wDegPerSec, s_vi, k, s_mir, mir, fast ? "fast" : (farOff ? "far" : "hystoff"));
                 s_vi = k; s_mir = mir;
@@ -1448,8 +1448,8 @@ namespace EnGine
         k = s_vi;
         mir = s_mir;
 
-        // LUCE_FORCE_VI：强制某个视图 + 强制镜像，用来把"几何问题"和"图集问题"分开（自检用）
-        const char* fv = SDL_getenv("LUCE_FORCE_VI");
+        // CUTEKALI_FORCE_VI：强制某个视图 + 强制镜像，用来把"几何问题"和"图集问题"分开（自检用）
+        const char* fv = SDL_getenv("CUTEKALI_FORCE_VI");
         if (fv && *fv)
         {
             int f = std::atoi(fv);
@@ -1457,7 +1457,7 @@ namespace EnGine
             mir = (f < 0) ? 0 : mir;
         }
         mirror = mir;
-        if (SDL_getenv("LUCE_DBG_VIEW"))
+        if (SDL_getenv("CUTEKALI_DBG_VIEW"))
         {
             static int dbg = 0;
             if (dbg < 8) { dbg++; std::fprintf(stderr, "[view] cam=(%.2f,%.2f,%.2f) inst=(%.2f,%.2f,%.2f) deg=%.1f vi=%d mir=%d\n",
@@ -1468,14 +1468,14 @@ namespace EnGine
 
     // 每个视图在图集里实际烘了多少层（图集里没写的格子 A=0，会被片元误当成"深处内部"→纯黑，
     // 所以必须把真实层数告诉 shader）。三个数必须和 bake_views.py 的产出严格对齐。
-    // 预烘最终图开关（LUCE_SDFFINAL=1）：图集从「每视图 320 格层 + 逐像素 240 次采样」
+    // 预烘最终图开关（CUTEKALI_SDFFINAL=1）：图集从「每视图 320 格层 + 逐像素 240 次采样」
     // 换成「每视图一张最终 RGBA」—— 离线已把颜色/墨线/AA 全算进像素，运行时 1 次采样。
     // 已验收（三个视图同机位 A/B：差均值 4.2~6.4、>60 灰阶 <2.3%，只在轮廓墨线；
     // 显存 1.48 GB → 0.32 GB，FPS 254 → 260），故默认开。
-    // 回退：设 LUCE_SDFFINAL=0 即走原来的逐层路径，图集 sdf_char.png 必须还在。
+    // 回退：设 CUTEKALI_SDFFINAL=0 即走原来的逐层路径，图集 sdf_char.png 必须还在。
     inline bool SdfFinalMode()
     {
-        static const bool on = [] { const char* e = std::getenv("LUCE_SDFFINAL"); return !(e && e[0] == '0'); }();
+        static const bool on = [] { const char* e = std::getenv("CUTEKALI_SDFFINAL"); return !(e && e[0] == '0'); }();
         return on;
     }
 
@@ -1485,15 +1485,15 @@ namespace EnGine
         return kLayers[(vi < 0 || vi > 2) ? 0 : vi];
     }
 
-    // 体积雾开关（LUCE_VOLFOG=1）：默认关 —— 关时片元走原来的「一次距离 lerp」，输出逐像素不变。
-    // 参数可单独覆盖：LUCE_VF_DENS 密度(默认 0.035/单位；实测 0.035 在 40~80 单位处 +26 级、
+    // 体积雾开关（CUTEKALI_VOLFOG=1）：默认关 —— 关时片元走原来的「一次距离 lerp」，输出逐像素不变。
+    // 参数可单独覆盖：CUTEKALI_VF_DENS 密度(默认 0.035/单位；实测 0.035 在 40~80 单位处 +26 级、
     //                近处 6 单位内 0 变化；0.08 会把中景洗成一片白，0.15 连脚边地面都 +45)
-    //                LUCE_VF_SUN  灯光散射强度(默认 1.6；越大光柱越亮)
-    //                LUCE_VF_HEIGHT 高度衰减(默认 0.45/单位 y；越大雾越贴地)
-    // 只在启动时读一次（和 LUCE_SDFFINAL 同一套规矩，改完要重启才生效）。
+    //                CUTEKALI_VF_SUN  灯光散射强度(默认 1.6；越大光柱越亮)
+    //                CUTEKALI_VF_HEIGHT 高度衰减(默认 0.45/单位 y；越大雾越贴地)
+    // 只在启动时读一次（和 CUTEKALI_SDFFINAL 同一套规矩，改完要重启才生效）。
     inline bool VolFogMode()
     {
-        static const bool on = [] { const char* e = std::getenv("LUCE_VOLFOG"); return e && e[0] != '0'; }();
+        static const bool on = [] { const char* e = std::getenv("CUTEKALI_VOLFOG"); return e && e[0] != '0'; }();
         return on;
     }
     inline float VolFogParam(const char* name, float def)
@@ -1506,29 +1506,29 @@ namespace EnGine
     inline const VolFogCfg& VolFogParams()
     {
         static const VolFogCfg c = {
-            VolFogParam("LUCE_VF_DENS",   0.035f),
-            VolFogParam("LUCE_VF_SUN",    3.4f),
-            VolFogParam("LUCE_VF_HEIGHT", 0.45f),
-            VolFogParam("LUCE_VF_TINT",   1.0f),    // 受光处掺入灯色相的比例（0=纯环境色, 1=色相完全取灯）
-            VolFogParam("LUCE_VF_TINTSAT", 3.0f)    // 灯色度放大（灯本身近白，不放大等于没掺）
+            VolFogParam("CUTEKALI_VF_DENS",   0.035f),
+            VolFogParam("CUTEKALI_VF_SUN",    3.4f),
+            VolFogParam("CUTEKALI_VF_HEIGHT", 0.45f),
+            VolFogParam("CUTEKALI_VF_TINT",   1.0f),    // 受光处掺入灯色相的比例（0=纯环境色, 1=色相完全取灯）
+            VolFogParam("CUTEKALI_VF_TINTSAT", 3.0f)    // 灯色度放大（灯本身近白，不放大等于没掺）
         };
         return c;
     }
 
     // ===== 三渲二 NPR 混合（material 9 的导入角色）=====
-    // 默认 OFF，C 档试跑用 LUCE_NPR=1 打开：角色从「二值赛璐璐」换成「软 toon ramp + 固定 ambient 下限」，
+    // 默认 OFF，C 档试跑用 CUTEKALI_NPR=1 打开：角色从「二值赛璐璐」换成「软 toon ramp + 固定 ambient 下限」，
     // 环境不受影响（其余材质仍是 PBR）—— 这就是参考作品那种"环境全 PBR、角色走 NPR"的混合管线。
     // 环境变量只留两个（参数越少回归面越小，SOFT 已验证 0.03~0.20 差异不改变判断，钉死 0.07）：
-    //   LUCE_NPR=1       开 C 档；=0 或不设 → 原来的二值赛璐璐 + 粗描边
-    //   LUCE_NPR_FLOOR   暗面环境下限（0.42；越大暗面越亮，0 = 允许压到黑）
-    //   LUCE_NPR_OUTLINE 描边宽度倍数（0.45=细线，1=原样 3.4/1.8px，0=完全不画）
-    //   LUCE_NPR_SPECADD=1  高光改到加法层（不随 ramp 衰减），默认 0 = 旧行为，仅用于 A/B
+    //   CUTEKALI_NPR=1       开 C 档；=0 或不设 → 原来的二值赛璐璐 + 粗描边
+    //   CUTEKALI_NPR_FLOOR   暗面环境下限（0.42；越大暗面越亮，0 = 允许压到黑）
+    //   CUTEKALI_NPR_OUTLINE 描边宽度倍数（0.45=细线，1=原样 3.4/1.8px，0=完全不画）
+    //   CUTEKALI_NPR_SPECADD=1  高光改到加法层（不随 ramp 衰减），默认 0 = 旧行为，仅用于 A/B
     // 和别的开关一样只在启动时读一次。
     // 调试用热切换：状态 g_nprHotOn 已在上方（HandleKeyEvent 之前）定义，N 键翻转。
     // 用途是同一帧、同一机位下 A/B——相机固定，靠环境变量只能重启进程，前后两帧对不齐，量不出暗部。
     inline bool NprMode()
     {
-        static const bool on = [] { const char* e = std::getenv("LUCE_NPR"); return e && e[0] != '0'; }();
+        static const bool on = [] { const char* e = std::getenv("CUTEKALI_NPR"); return e && e[0] != '0'; }();
         return on || g_nprHotOn;
     }
     inline float NprParam(const char* name, float def)
@@ -1536,16 +1536,16 @@ namespace EnGine
         const char* e = std::getenv(name);
         return (e && e[0] != '\0') ? (float)std::atof(e) : def;
     }
-    inline float NprFloor()   { static const float v = NprParam("LUCE_NPR_FLOOR",   0.42f); return v; }
+    inline float NprFloor()   { static const float v = NprParam("CUTEKALI_NPR_FLOOR",   0.42f); return v; }
     inline float NprSoft()    { return 0.07f; }   // 台阶过渡宽度：钉死，不给美术调（0.03/0.20 实测差异不改变判断）
-    inline float NprOutline() { static const float v = NprParam("LUCE_NPR_OUTLINE", 0.45f); return v; }
+    inline float NprOutline() { static const float v = NprParam("CUTEKALI_NPR_OUTLINE", 0.45f); return v; }
 
     // 高光所在层：0（默认）= 旧行为，高光乘 ramp，暗部基本没有反光点；
     //               1 = 加法层，高光只按阴影图轻压，不随 ramp 衰减（StarRail / NonToon 的做法）。
     // 单独一个开关是为了同机位真 A/B，验过再决定要不要把 1 设成默认。
     inline float NprSpecAdd()
     {
-        static const bool on = [] { const char* e = std::getenv("LUCE_NPR_SPECADD"); return e && e[0] != '0'; }();
+        static const bool on = [] { const char* e = std::getenv("CUTEKALI_NPR_SPECADD"); return e && e[0] != '0'; }();
         return on ? 1.0f : 0.0f;
     }
 
@@ -1555,7 +1555,7 @@ namespace EnGine
     inline float NprRampMode()
     {
         static const int m = [] {
-            const char* e = std::getenv("LUCE_NPR_RAMP");
+            const char* e = std::getenv("CUTEKALI_NPR_RAMP");
             return (e && e[0] != '\0') ? std::atoi(e) : 0;
         }();
         return (m == 1 || m == 2) ? (float)m : 0.0f;
@@ -1570,7 +1570,7 @@ namespace EnGine
     //   上半球 = 天空竖直渐变的余弦加权平均（辐照度 E = ∫L·cosθ dΩ，所以天顶权重大），
     //   下半球 = 草地反弹（反照率估 (0.30,0.46,0.20)，只按面积权重取 20% —— 地面比天空暗得多）。
     // 天空那三个色和 shader 里的 SKY_ZENITH / SKY_HORIZON 是同一组值，改天空时两边要一起改。
-    // 想手动染色就不设默认值，直接用 LUCE_VF_AMB_R/G/B 覆盖（0..1 线性）。
+    // 想手动染色就不设默认值，直接用 CUTEKALI_VF_AMB_R/G/B 覆盖（0..1 线性）。
     inline DirectX::XMFLOAT4 EnvAmbientColor()
     {
         static DirectX::XMFLOAT4 cached = [] -> DirectX::XMFLOAT4
@@ -1602,10 +1602,10 @@ namespace EnGine
             c.x = skyR * kSky + gndR * kGnd;
             c.y = skyG * kSky + gndG * kGnd;
             c.z = skyB * kSky + gndB * kGnd;
-            c.w = VolFogParam("LUCE_VF_AMB_GAIN", 0.42f);            // 散射强度（原来的 0.42 留作默认）
-            c.x = VolFogParam("LUCE_VF_AMB_R", c.x);
-            c.y = VolFogParam("LUCE_VF_AMB_G", c.y);
-            c.z = VolFogParam("LUCE_VF_AMB_B", c.z);
+            c.w = VolFogParam("CUTEKALI_VF_AMB_GAIN", 0.42f);            // 散射强度（原来的 0.42 留作默认）
+            c.x = VolFogParam("CUTEKALI_VF_AMB_R", c.x);
+            c.y = VolFogParam("CUTEKALI_VF_AMB_G", c.y);
+            c.z = VolFogParam("CUTEKALI_VF_AMB_B", c.z);
             return c;
         }();
         return cached;
@@ -1685,7 +1685,7 @@ namespace EnGine
         {
             int mirror = 0;
             int vi = ViewSel(inst.position, mirror);
-            if (const char* fm = std::getenv("LUCE_FORCE_MIR")) mirror = std::atoi(fm);   // 自检：强制镜像位
+            if (const char* fm = std::getenv("CUTEKALI_FORCE_MIR")) mirror = std::atoi(fm);   // 自检：强制镜像位
             // 分件模式：probe.y 的 bit2(=4) 告诉片元「这不是视图选择，是层选择」，
             // 层号走 probe.w（0=body 1=arm 2=sash）。图集是 2×2，四格刚好塞得下三层。
             const int layer = PdParts() ? (int)std::lround(inst.pitch) : 0;
@@ -1711,7 +1711,7 @@ namespace EnGine
                             1.0f - part.py / ((part.rh > 1.0f) ? part.rh : 480.0f), part.rot ? 1.0f : 0.0f, PdAngle());
                 }
             }
-            if (std::getenv("LUCE_PSDEBUG")) { psc.probe.z = -1.0f; }   // 片元改画 right 轴（自检）
+            if (std::getenv("CUTEKALI_PSDEBUG")) { psc.probe.z = -1.0f; }   // 片元改画 right 轴（自检）
         }
         // 补面层（material 13）：视图/镜像必须和正片一致，probe.z 则当"可见度"用 —— 只在相机
         // 真的在下面往上仰（g_orbitPhi>0）时才画，平视时整片丢弃，否则那 2cm 视差会在轮廓边上
@@ -1724,10 +1724,10 @@ namespace EnGine
             vis = vis < 0.0f ? 0.0f : (vis > 1.0f ? 1.0f : vis);
             psc.probe = DirectX::XMFLOAT4((float)vi, (float)(mirror + (SdfFinalMode() ? 2 : 0)), vis, (float)ViewLayers(vi));
         }
-        // 露切帧图（material 14）：只要一格 rect —— 当前帧在图集里的位置，片元直接按它取样
+        // CuteKali 帧图（material 14）：只要一格 rect —— 当前帧在图集里的位置，片元直接按它取样
         else if (inst.material == 14)
         {
-            psc.pdRect = LuceFrameCell(g_luceFrameIndex);
+            psc.pdRect = CuteKaliFrameCell(g_cuteKaliFrameIndex);
         }
 
         DirectX::XMVECTOR fillDirV = DirectX::XMVector3Normalize(
@@ -2385,7 +2385,7 @@ namespace EnGine
     inline SDL_GPUTexture* g_goldGroundTexture = EMPTYPOINTER;    // 金面（256×256 四方连续，无倒角边）：地面顶面网格里金区按等值线混进 t8
     inline SDL_GPUTexture* g_dirtGroundTexture = EMPTYPOINTER;    // 土面（256×256 四方连续）：地面顶面网格里草/泥交界处按等值线混进 t7
     inline SDL_GPUTexture* g_yaeTexture = EMPTYPOINTER;           // 八重神子模型图集（2048×2048，象限：颜 / 体 / 髪 / 肌）
-    inline SDL_GPUTexture* g_yaeFlatTexture = EMPTYPOINTER;       // 调试用：同一套 UV 的纯色版（LUCE_YAE_FLAT=1 才加载）
+    inline SDL_GPUTexture* g_yaeFlatTexture = EMPTYPOINTER;       // 调试用：同一套 UV 的纯色版（CUTEKALI_YAE_FLAT=1 才加载）
     inline SDL_GPUTexture* g_yaeSpaTexture = EMPTYPOINTER;        // 八重神子头发高光遮罩（MMD 的 spa 层，叠加用）
     inline SDL_GPUTexture* g_sdfCharTexture = EMPTYPOINTER;       // 色块角色的距离场图集（2304×2880，6×5 格；RGB=纯色，A=有符号距离）
     inline SDL_GPUSampler* g_groundSampler = EMPTYPOINTER;        // 地面专用采样器（REPEAT：UV 超出 0..1 时平铺）
@@ -3500,7 +3500,7 @@ namespace EnGine
                 CreateAndUploadTexture(device, img, g_yaeTexture);
             }
 
-            // ramp 图集（material 9 的 NPR）：只有 LUCE_NPR_RAMP=1/2 才加载，默认不设 → 空 → 走解析式。
+            // ramp 图集（material 9 的 NPR）：只有 CUTEKALI_NPR_RAMP=1/2 才加载，默认不设 → 空 → 走解析式。
             // 128×8 都不到 4KB，但保持"不设 env 不加载"的一致规则。
             if (NprRampMode() > 0.5f)
             {
@@ -3517,9 +3517,9 @@ namespace EnGine
                 }
             }
 
-            // 调试：纯色 albedo（把烘死的明暗去掉，明暗只由 shader 给）。LUCE_YAE_FLAT=1 才加载，
+            // 调试：纯色 albedo（把烘死的明暗去掉，明暗只由 shader 给）。CUTEKALI_YAE_FLAT=1 才加载，
             // 默认不设 → g_yaeFlatTexture 为空 → 走原来的明暗贴图，默认路径零影响。
-            if (const char* flatEnv = std::getenv("LUCE_YAE_FLAT"); flatEnv && flatEnv[0] != '0')
+            if (const char* flatEnv = std::getenv("CUTEKALI_YAE_FLAT"); flatEnv && flatEnv[0] != '0')
             {
                 ImageData fimg = LoadImageRGBA("textures/yae_atlas_flat.png");
                 if (!fimg.pixels.empty())
@@ -3548,9 +3548,9 @@ namespace EnGine
             // ---- 色块角色的距离场图集：离线烘好的一张 RGBA（RGB=每层纯色，A=有符号距离）----
             // 6 列 5 行、每格 384×576、band 5 px，一次上传，色块角色只靠这一张贴图
             {
-                // LUCE_SDFHAND=1：改用离线烘的"手已位移"图集（sdf_char_final_hand.png），
+                // CUTEKALI_SDFHAND=1：改用离线烘的"手已位移"图集（sdf_char_final_hand.png），
                 // 用来量静态位移的破洞——只有 view2 那一格被改过，其余格原样。
-                static const bool handTest = [] { const char* e = std::getenv("LUCE_SDFHAND"); return e && e[0] != '0'; }();
+                static const bool handTest = [] { const char* e = std::getenv("CUTEKALI_SDFHAND"); return e && e[0] != '0'; }();
                 const char* sdfPath = PdParts() ? "textures/paperdoll_atlas.png"
                                    : (handTest ? "textures/sdf_char_final_hand.png"
                                    : (SdfFinalMode() ? "textures/sdf_char_final.png" : "textures/sdf_char.png"));
@@ -3567,19 +3567,19 @@ namespace EnGine
                 }
             }
 
-            // ---- 露切帧图集：frames\0..102.png 离线拼成的 8 列 × 13 行、每格 392×588 ----
+            // ---- CuteKali 帧图集：frames\0..102.png 离线拼成的 8 列 × 13 行、每格 392×588 ----
             // 只上传这一张；换帧只换采样格，不动显存。图集缺失时退回原来的纸片人，不影响进游戏。
             {
                 ImageData frImg = LoadImageRGBA("textures/luce_frames.png");
                 if (frImg.pixels.empty())
                 {
-                    SDL_Log("[texture] 帧图集缺失（textures/luce_frames.png），露切仍按纸片人绘制");
+                    SDL_Log("[texture] 帧图集缺失（textures/luce_frames.png），CuteKali 仍按纸片人绘制");
                 }
                 else
                 {
-                    SDL_Log("[texture] loaded 露切帧图集 %dx%d（%d 列 × %d 行，共 %d 帧）",
-                            frImg.width, frImg.height, LUCE_FRAME_COLS, LUCE_FRAME_ROWS, LUCE_FRAME_COUNT);
-                    CreateAndUploadTexture(device, frImg, g_luceFrameTexture);
+                    SDL_Log("[texture] loaded CuteKali 帧图集 %dx%d（%d 列 × %d 行，共 %d 帧）",
+                            frImg.width, frImg.height, CUTEKALI_FRAME_COLS, CUTEKALI_FRAME_ROWS, CUTEKALI_FRAME_COUNT);
+                    CreateAndUploadTexture(device, frImg, g_cuteKaliFrameTexture);
                 }
             }
 
@@ -3649,10 +3649,10 @@ inline SDL_GPUTexture* g_topBarsTexture = EMPTYPOINTER;
 inline int g_topBarsW = 0;
 inline int g_topBarsH = 0;
 
-// 露切的生命值：血条（最上面那条粉）的填充长度和悬浮提示的「生命值 XX」都读这两个值。
-// 改 g_luceHp 就会同时改血条长度和提示文字 —— Window 那边每帧比对一次比例，变了才重烘位图。
-inline float g_luceHp = 75.0f;
-inline float g_luceHpMax = 100.0f;
+// CuteKali 的生命值：血条（最上面那条粉）的填充长度和悬浮提示的「生命值 XX」都读这两个值。
+// 改 g_cuteKaliHp 就会同时改血条长度和提示文字 —— Window 那边每帧比对一次比例，变了才重烘位图。
+inline float g_cuteKaliHp = 75.0f;
+inline float g_cuteKaliHpMax = 100.0f;
 
 // 悬浮提示（鼠标压在头像上 / 压在最上面那条血条上时，头像下方出现一行字）：
 // 文字位图由 Window 烘好传上来，位置也由 Window 算（左上角像素），这里只负责按 material 6 画出去。
@@ -4013,7 +4013,7 @@ inline void RenderFrame
 
         auto drawOutline = [&](const ModelInstance& inst)
             {
-                // 角色描边宽度可缩放：LUCE_NPR_OUTLINE=0 就整圈不画（参考作品的角色是无描边的，
+                // 角色描边宽度可缩放：CUTEKALI_NPR_OUTLINE=0 就整圈不画（参考作品的角色是无描边的，
                 // 它靠明度差读轮廓；Luce 原来靠墨线，两者观感差别很大，留个开关好对照）
                 const float kOutlineK = (inst.material == 9) ? EnGine::NprOutline()
                                       : (inst.material == 15
@@ -4087,8 +4087,8 @@ inline void RenderFrame
                     albedo = EnGine::g_groundTexture;
                 if (inst.shape == 28 && EnGine::g_yaeTexture)     // 八重神子：外部 .pmx(MMD) → 顶点 → 自建 .Model 缓存
                     albedo = EnGine::g_yaeFlatTexture ? EnGine::g_yaeFlatTexture : EnGine::g_yaeTexture;
-                if (inst.material == 14 && EnGine::g_luceFrameTexture)   // 露切帧图：整张 8×13 帧图集（material 14 按格位取样）
-                    albedo = EnGine::g_luceFrameTexture;
+                if (inst.material == 14 && EnGine::g_cuteKaliFrameTexture)   // CuteKali 帧图：整张 8×13 帧图集（material 14 按格位取样）
+                    albedo = EnGine::g_cuteKaliFrameTexture;
 
                 // 这两类走世界坐标 UV（会超出 0..1），必须用 REPEAT 采样器；其余贴图都是图集，仍用 CLAMP
                 SDL_GPUSampler* samp = EnGine::g_albedoSampler;
@@ -4140,14 +4140,14 @@ inline void RenderFrame
         {
             // 没有角色贴图（新工程没搬美术素材）：shape 30 的纸片板只会是一块白板，
             // 直接不画 —— 缺的是美术，不是功能，别给屏幕正中挡一块灰板
-            if (inst.shape == 30 && !EnGine::g_sdfCharTexture && !EnGine::g_luceFrameTexture) continue;
+            if (inst.shape == 30 && !EnGine::g_sdfCharTexture && !EnGine::g_cuteKaliFrameTexture) continue;
             // material 18（史莱姆）不在这里画：它要走半透明管线、留在最后一批（见下面第 4 个循环）
             if (inst.material == 1 || inst.material == 18 || wantsOutline(inst)) continue;
             drawInstance(inst);
         }
         for (const ModelInstance& inst : instances)
         {
-            if (inst.shape == 30 && !EnGine::g_sdfCharTexture && !EnGine::g_luceFrameTexture) continue;
+            if (inst.shape == 30 && !EnGine::g_sdfCharTexture && !EnGine::g_cuteKaliFrameTexture) continue;
             if (!wantsOutline(inst)) continue;
             if (outlinePipeline || outlineBrightPipeline)
             {

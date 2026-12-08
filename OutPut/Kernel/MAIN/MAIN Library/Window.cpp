@@ -98,8 +98,8 @@ namespace
         namespace fs = std::filesystem;
         const std::string name = std::to_string(i) + ".png";
         // 优先 720p 版（Animation_720）：单帧 1280×720×4 = 3.69 MB。
-        // 代价：blit 满屏时放大 1.5×（LINEAR）。要回到 1080p 原图设 LUCE_MENU_FULL=1。
-        //static const bool fullRes = [] { const char* e = std::getenv("LUCE_MENU_FULL"); return e && e[0] == '1'; }();
+        // 代价：blit 满屏时放大 1.5×（LINEAR）。要回到 1080p 原图设 CUTEKALI_MENU_FULL=1。
+        //static const bool fullRes = [] { const char* e = std::getenv("CUTEKALI_MENU_FULL"); return e && e[0] == '1'; }();
         const std::string dir = "Animation/";
         const std::string candidates[] =
         {
@@ -1077,7 +1077,7 @@ namespace
         double      worldTime = -1.0;   // 世界时间（秒，ReadArchive 里由 day/phase 换算好）：-1 = 没有时间信息 → 读档保持当前值
         int         day = 0;            // 第几天（day= / phase= 是主格式）；0 = 这一行不存在
         double      phase = -1.0;       // 日内相位 0..1（0 = 午夜，0.5 = 正午）；-1 = 这一行不存在
-        float       hp = -1.0f;         // 露切生命值；老存档没写这一行 → -1 = 不覆盖（保持当前值）
+        float       hp = -1.0f;         // CuteKali 生命值；老存档没写这一行 → -1 = 不覆盖（保持当前值）
         std::string savedAt;
         size_t      chunks = 0;
         size_t      blocks = 0;
@@ -1279,7 +1279,7 @@ namespace
         f << "day=" << EnGine::WorldDay() << "\n";
         f << "phase=" << EnGine::WorldDayPhase() << "\n";
         f << "world=" << EnGine::g_worldTime << "\n";   // 冗余的绝对秒（老版本读档用，也方便手改/排查）
-        f << "hp=" << g_luceHp << "\n";                 // 露切当前生命值（血条 + 提示都读这一个值）
+        f << "hp=" << g_cuteKaliHp << "\n";                 // CuteKali 当前生命值（血条 + 提示都读这一个值）
         f << "saved=" << NowStamp() << "\n";
         f << "chunks=" << world.loaded.size() << "\n";
         f << "blocks=" << nb << "\n";
@@ -2325,11 +2325,11 @@ bool SDL5::Window_debug::MAIN_RUN()
     // 位置在 RenderFrame 里按头像右边缘算，这里只管位图的颜色和长度；
     // 最上面那条按生命值比例填粉，游戏循环里每帧比对，比例变了就重烘。
     {
-        const float maxHp = (g_luceHpMax > 0.0f) ? g_luceHpMax : 100.0f;
-        UploadTopBars(M_GPUDevice_Pointer, g_luceHp / maxHp);
+        const float maxHp = (g_cuteKaliHpMax > 0.0f) ? g_cuteKaliHpMax : 100.0f;
+        UploadTopBars(M_GPUDevice_Pointer, g_cuteKaliHp / maxHp);
         if (g_topBarsTexture)
             SDL_Log("[ui] 头像右侧状态条已生成（%dx%d，生命值 %d/%d）",
-                g_topBarsW, g_topBarsH, (int)(g_luceHp + 0.5f), (int)(maxHp + 0.5f));
+                g_topBarsW, g_topBarsH, (int)(g_cuteKaliHp + 0.5f), (int)(maxHp + 0.5f));
     }
 
     Uint64 lastCounter = SDL_GetPerformanceCounter();
@@ -2382,7 +2382,7 @@ bool SDL5::Window_debug::MAIN_RUN()
         // 排在角色前面：它更远，先画才不会把正片透成半透明。
         { { -0.70f, -0.7f, 0.30f }, 0.0f, 0.0f, 1.70f, 30, 13 }, // 42a 补面层
         { { -0.70f, -0.7f, 0.30f }, 0.0f, 0.0f, 1.70f, 30, 12 }, // 42 色块角色（material 12 = 距离场图集拼出来的角色）
-        // 分件模式（LUCE_PD=1）：上面两行在下面被剔掉，换成同一位置的 3 块共面竖板。
+        // 分件模式（CUTEKALI_PD=1）：上面两行在下面被剔掉，换成同一位置的 3 块共面竖板。
         // pitch 字段在这里当「层号」用（0=身体 1=手臂 2=绶带条），材质 12 只在公告板上用 yaw/pitch，
         // 竖直立板不看这两个值，所以借它传层号不会串。绘制顺序就是表里的顺序 = 叠放顺序。
         // 控制点探针（material 11）不在这张实例表里：它改由屏幕空间的固定方片绘制
@@ -2391,28 +2391,28 @@ bool SDL5::Window_debug::MAIN_RUN()
         // ---- 史莱姆（第一只怪物）：1 个身体 + 2 个眼白 + 2 个瞳孔 = 5 条实例 ----
         // 身体 material 18（半透明果冻，最后一批画、不写深度）；眼白/瞳孔 material 15（石头那套赛璐璐，
         // 靠 tint 分出白和黑）—— 眼珠是不透明体，先画；果冻后画混上去，于是眼睛"泡在胶里"。
-        // 位置：站在露切对面偏右、靠近相机一侧（相机默认在 -Z 方向 5 米处看向 +Z）。
+        // 位置：站在 CuteKali 对面偏右、靠近相机一侧（相机默认在 -Z 方向 5 米处看向 +Z）。
         { { 1.15f, -0.7f, -1.10f }, 0.0f, 0.0f, 0.62f, 24, 18, { 0.20f, 0.66f, 0.70f } }, // 43 史莱姆身体（青绿果冻）
         { { 1.00f, -0.378f, -1.375f }, 0.0f, 0.0f, 0.150f, 25, 15, { 0.97f, 0.98f, 0.99f } }, // 44 左眼白
         { { 1.30f, -0.378f, -1.375f }, 0.0f, 0.0f, 0.150f, 25, 15, { 0.97f, 0.98f, 0.99f } }, // 45 右眼白
         { { 1.00f, -0.378f, -1.450f }, 0.0f, 0.0f, 0.062f, 25, 15, { 0.06f, 0.08f, 0.12f } }, // 46 左瞳孔
         { { 1.30f, -0.378f, -1.450f }, 0.0f, 0.0f, 0.062f, 25, 15, { 0.06f, 0.08f, 0.12f } }, // 47 右瞳孔
     };
-    // 分件模式（LUCE_PD=1）：剔掉整片正片 + 补面层，换成同一位置的三块共面竖板。
+    // 分件模式（CUTEKALI_PD=1）：剔掉整片正片 + 补面层，换成同一位置的三块共面竖板。
     // pitch 当层号用（0=身体 1=手臂 2=绶带条）；竖直立板不看 yaw/pitch，借它传参不会串。
     // 表里的顺序就是绘制顺序，也就是叠放顺序：body → arm → sash。
     if (EnGine::PdParts())
     {
         instances.erase(std::remove_if(instances.begin(), instances.end(),
             [](const ModelInstance& m) { return m.shape == 30; }), instances.end());
-        if (EnGine::g_luceFrameTexture)
+        if (EnGine::g_cuteKaliFrameTexture)
         {
             // 帧图示例：同一位置换成"一块贴帧图集的纸片"（material 14）。
-            // Q / E 只改采样格（Common.h 的 g_luceFrameIndex），几何、位置、缩放都不动。
+            // Q / E 只改采样格（Common.h 的 g_cuteKaliFrameIndex），几何、位置、缩放都不动。
             // 原来的分件纸片人素材还在磁盘上，没删；把这张图集挪走就会自动退回纸片人。
             instances.push_back({ { -0.70f, -0.7f, 0.30f }, 0.0f, 0.0f, 1.70f, 30, 14 });
-            SDL_Log("[frame] 帧图模式：露切改用 textures/luce_frames.png（%d 帧），按住 Q 倒序 / E 正序换帧",
-                    EnGine::LUCE_FRAME_COUNT);
+            SDL_Log("[frame] 帧图模式：CuteKali 改用 textures/luce_frames.png（%d 帧），按住 Q 倒序 / E 正序换帧",
+                    EnGine::CUTEKALI_FRAME_COUNT);
         }
         else
         {
@@ -2529,8 +2529,8 @@ bool SDL5::Window_debug::MAIN_RUN()
     const DirectX::XMFLOAT3 kYaeHomePos{ 0.55f, -0.7f, 0.45f };
     const float kYaeHomeYaw = 0.0f;
 
-    // 露切（纸片人 shape==30）的出生点：必须和上面实例表里那几行的坐标一致。
-    // 相机前后/左右走动时，她按相机的水平位移整体跟过去（见下面每帧的"露切跟随"段）。
+    // CuteKali（纸片人 shape==30）的出生点：必须和上面实例表里那几行的坐标一致。
+    // 相机前后/左右走动时，她按相机的水平位移整体跟过去（见下面每帧的"CuteKali 跟随"段）。
     const DirectX::XMFLOAT3 kDollHomePos{ -0.70f, -0.7f, 0.30f };
 
     // ---------- 6b. 硬件信息：GPU 资源已建好，这时报的显存/内存才是程序真实占用 ----------
@@ -2624,7 +2624,7 @@ main_menu:
                 M_menuButtons[i].hovered = (i != 8 && i == menuHotButton);
         }
 
-        M_pad.SelfTestTick(SDL_GetTicks());   // 只有 LUCE_PAD_SELFTEST=1 时才真的注入按钮
+        M_pad.SelfTestTick(SDL_GetTicks());   // 只有 CUTEKALI_PAD_SELFTEST=1 时才真的注入按钮
 
         SDL_Event event;
         while (SDL_PollEvent(&event))
@@ -2953,7 +2953,7 @@ main_game:
 
         // 世界时间与生命值：老存档（没有 day/phase、也没 world= / hp=）就保持当前值，不把玩家清零
         if (sv.worldTime >= 0.0) EnGine::g_worldTime = sv.worldTime;
-        if (sv.hp >= 0.0f) g_luceHp = std::min(g_luceHpMax, sv.hp);
+        if (sv.hp >= 0.0f) g_cuteKaliHp = std::min(g_cuteKaliHpMax, sv.hp);
 
         M_currentArchiveIndex = idx;
         M_inputBox.text = sv.name;
@@ -2971,7 +2971,7 @@ main_game:
         const char*  tsrc   = (sv.day >= 1 && sv.phase >= 0.0) ? "day/phase" : "world（旧绝对秒）";
         SDL_Log("[load] 已加载 %s「%s」→ (%.1f, %.1f, %.1f)，区块 %zu 个，世界第%d天 %02d:%02d（相位 %.3f，来源 %s），HP %.0f",
                 sv.dir.c_str(), sv.name.c_str(), sv.x, sv.y, sv.z, chunks.size(),
-                EnGine::WorldDay(), clockH, clockM, (double)EnGine::WorldDayPhase(), tsrc, g_luceHp);
+                EnGine::WorldDay(), clockH, clockM, (double)EnGine::WorldDayPhase(), tsrc, g_cuteKaliHp);
 
         M_loadBox.Close();          // 读到了就回存档信息面板
         M_inputBox.Open();
@@ -3015,11 +3015,11 @@ main_game:
     };
 
     // ---------- 游戏内每帧的顺序（改顺序前先看清楚谁依赖谁） ----------
-    //   1. 手柄自测注入（只有 LUCE_PAD_SELFTEST=1 时才有效果）
+    //   1. 手柄自测注入（只有 CUTEKALI_PAD_SELFTEST=1 时才有效果）
     //   2. 事件泵：先给"加载存档面板"，再给"存档面板"，都没吃掉才轮到 M_pad / 引擎输入
     //      （面板吃事件必须 return/continue 掉，否则点一下既关面板又转视角）
-    //   3. dt 推进：UpdateModelMove / UpdateLuceFrame / windTime / UpdateCameraMove / UpdateProbePitch
-    //   4. 角色跟随：八重神子绑 W/S 位移、露切跟着相机水平走
+    //   3. dt 推进：UpdateModelMove / UpdateCuteKaliFrame / windTime / UpdateCameraMove / UpdateProbePitch
+    //   4. 角色跟随：八重神子绑 W/S 位移、CuteKali 跟着相机水平走
     //   5. 世界流式：world.Update 返回 true 才重拼网格 + 重算石头（20 格才触发一次）
     //   6. 云层：相机跨过 28 米一格就重拼
     //   7. 每秒一次：窗口标题 + 左下角 HUD 小字（PDH/DXGI 查询有毫秒开销，别每帧做）
@@ -3328,14 +3328,14 @@ main_game:
 
         // 世界时间（唯一的一只钟）。游戏内齿轮面板（存档 / 读档）开着 → 不推进，这里拿到的 dt 直接是 0，
         // 于是下面这一串——走路脚步、纸片人帧、草随风摆、相机平移、控制点慢扫、史莱姆呼吸、
-        // 怪物扣血、露切回血——一起定格，但渲染照常出帧。这就是"时间暂停"。
+        // 怪物扣血、CuteKali 回血——一起定格，但渲染照常出帧。这就是"时间暂停"。
         // 面板状态每帧对齐一次，不在每个系统里各写一遍 if(暂停)。
         EnGine::g_worldPaused = (M_inputBox.visible || M_loadBox.visible);
         const float dt = EnGine::AdvanceWorldTime(dtReal);   // 暂停时返回 0
 
         M_playTime += dt;           // 存档"游戏时间"就是这局的累计秒数（暂停的这段不算）
         EnGine::UpdateModelMove(dt);
-        EnGine::UpdateLuceFrame(dt);   // 按住 Q / E 时按 60ms 一张推进帧号（松开即停）
+        EnGine::UpdateCuteKaliFrame(dt);   // 按住 Q / E 时按 60ms 一张推进帧号（松开即停）
         EnGine::UpdateCameraMove(dt);
         EnGine::UpdateProbePitch(dt);   // 控制点探针的仰角 φ：按住 [ / ] 手调，松手后自动慢扫
 
@@ -3350,7 +3350,7 @@ main_game:
                 break;
             }
 
-        // ----- 露切（纸片人 shape==30）跟着相机走 -----
+        // ----- CuteKali（纸片人 shape==30）跟着相机走 -----
         // WASD / 滚轮让相机前后左右平移时，她按同样的水平位移跟过去 —— 屏幕上位置基本不动，
         // 看着就是"她在往前走、相机跟着"。相机旋转（拖鼠标改 yaw/pitch）不产生水平位移，
         // 所以她只转视角、位置不变。移动动画还没做，先整体平移。
@@ -3369,8 +3369,8 @@ main_game:
         // ---------- 史莱姆：呼吸动画 + 接触扣血 ----------
         // ① 呼吸：g_windTime 驱动 sin，身体整体一胀一缩（±4.5%），再叠 1.2cm 的上下浮动，
         //    读起来是"胶体在自重下轻轻起伏"，不是整块平移。眼白/瞳孔按同一比例抬高，才不会穿出表面。
-        // ② 扣血：玩家 = 露切那一条 shape 30 实例（她跟着相机平移）。她与史莱姆的水平距离进到
-        //    1.10 米就算撞上，每 1 秒扣 10 点。只改 Common.h 的 g_luceHp 一个变量 ——
+        // ② 扣血：玩家 = CuteKali 那一条 shape 30 实例（她跟着相机平移）。她与史莱姆的水平距离进到
+        //    1.10 米就算撞上，每 1 秒扣 10 点。只改 Common.h 的 g_cuteKaliHp 一个变量 ——
         //    血条的粉条长度和「生命值 XX」提示都读它，会自动跟着变（那边每帧比一次比例，变了才重烘位图）。
         {
             static const DirectX::XMFLOAT3 kSlimeHome{ 1.15f, -0.7f, -1.10f };   // 史莱姆站位（脚底）
@@ -3379,7 +3379,7 @@ main_game:
             static const float kSlimeTouchR    = 1.10f;                          // 接触半径（身体半宽 + 一点余量）
             static const float kSlimeHitDamage = 10.0f;                          // 每次接触扣多少血
             static const double kSlimeHitInterval = 1.0;                         // 扣血间隔（世界秒）
-            static const float kLuceRegenPerSec = 1.0f;                          // 脱战每秒回多少血
+            static const float kCuteKaliRegenPerSec = 1.0f;                          // 脱战每秒回多少血
             const float kEyeLift = kSlimeEyeY - kSlimeHome.y;                     // 眼睛相对脚底的高度（0.322）
 
             const float phase   = (float)EnGine::g_worldTime * 2.4f;
@@ -3399,7 +3399,7 @@ main_game:
                 }
             }
 
-            // 玩家位置：直接读露切这一帧的实例坐标（她 = kDollHomePos + 相机的水平位移）
+            // 玩家位置：直接读 CuteKali 这一帧的实例坐标（她 = kDollHomePos + 相机的水平位移）
             DirectX::XMFLOAT3 doll{ kDollHomePos.x, kDollHomePos.y, kDollHomePos.z };
             for (const ModelInstance& inst : instances)
                 if (inst.shape == 30) { doll = inst.position; break; }
@@ -3415,12 +3415,12 @@ main_game:
             if (touching && EnGine::g_worldTime - s_lastSlimeHitWorld >= kSlimeHitInterval)
             {
                 s_lastSlimeHitWorld = EnGine::g_worldTime;
-                g_luceHp = std::max(0.0f, g_luceHp - kSlimeHitDamage);
-                SDL_Log("[slime] 撞上史莱姆 → 露切 -%d HP（%.0f / %.0f）",
-                        (int)kSlimeHitDamage, g_luceHp, g_luceHpMax);
+                g_cuteKaliHp = std::max(0.0f, g_cuteKaliHp - kSlimeHitDamage);
+                SDL_Log("[slime] 撞上史莱姆 → CuteKali -%d HP（%.0f / %.0f）",
+                        (int)kSlimeHitDamage, g_cuteKaliHp, g_cuteKaliHpMax);
             }
 
-            // 回血：没挨着史莱姆时按世界时间每秒回 kLuceRegenPerSec 点。这里用的 dt 是"这一帧世界
+            // 回血：没挨着史莱姆时按世界时间每秒回 kCuteKaliRegenPerSec 点。这里用的 dt 是"这一帧世界
             // 走了多少秒"，时间暂停时它是 0，所以回血也停 —— 不需要额外写 if(暂停)。
             // 被打的时候进度清零，避免"一边被咬一边回血"互相抵消。
             static float s_regenAcc = 0.0f;
@@ -3431,8 +3431,8 @@ main_game:
                 while (s_regenAcc >= 1.0f)
                 {
                     s_regenAcc -= 1.0f;
-                    if (g_luceHp < g_luceHpMax)
-                        g_luceHp = std::min(g_luceHpMax, g_luceHp + kLuceRegenPerSec);
+                    if (g_cuteKaliHp < g_cuteKaliHpMax)
+                        g_cuteKaliHp = std::min(g_cuteKaliHpMax, g_cuteKaliHp + kCuteKaliRegenPerSec);
                 }
             }
         }
@@ -3562,14 +3562,14 @@ main_game:
             }
         }
 
-        // 血条跟生命值联动：比例变了才重烘位图（g_luceHp / g_luceHpMax 在 Common.h）
+        // 血条跟生命值联动：比例变了才重烘位图（g_cuteKaliHp / g_cuteKaliHpMax 在 Common.h）
         {
-            const float maxHp = (g_luceHpMax > 0.0f) ? g_luceHpMax : 100.0f;
-            UploadTopBars(M_GPUDevice_Pointer, g_luceHp / maxHp);
+            const float maxHp = (g_cuteKaliHpMax > 0.0f) ? g_cuteKaliHpMax : 100.0f;
+            UploadTopBars(M_GPUDevice_Pointer, g_cuteKaliHp / maxHp);
         }
 
         // ---------- 头像 / 最上面那条血条的悬浮提示（游戏内 HUD） ----------
-        // 压在头像上 → 头像下方显示「角色 露切 职业 小丑 等级 1」；
+        // 压在头像上 → 头像下方显示「角色 CuteKali 职业 小丑 等级 1」；
         // 压在最上面那条（粉）上 → 同一条位置显示「生命值 75」；鼠标一离开就立刻不画。
         // 几何和 Common.h 画头像 / 三条条那两段完全一致，改那边记得回来同步。
         {
@@ -3603,9 +3603,9 @@ main_game:
                                          my >= barsT && my < barsT + 15.0f * barScale);
 
                 std::string tip;
-                if (overHead) tip = "角色 露切 职业 小丑 等级 1";
+                if (overHead) tip = "角色 CuteKali 职业 小丑 等级 1";
                 else if (overTopBar)
-                    tip = "生命值 " + std::to_string((int)(g_luceHp + 0.5f));   // 和血条同一份数据
+                    tip = "生命值 " + std::to_string((int)(g_cuteKaliHp + 0.5f));   // 和血条同一份数据
 
                 if (!tip.empty())
                 {
@@ -3756,9 +3756,9 @@ bool SDL5::Window_debug::init_Game_main_menu()
     int loaded = 0;
     int totalBytes = 0;
 
-    // 帧数上限：默认 82 帧全载；环境变量 LUCE_MENU_FRAMES 可以临时只载前 N 帧（调试用）
+    // 帧数上限：默认 82 帧全载；环境变量 CUTEKALI_MENU_FRAMES 可以临时只载前 N 帧（调试用）
     int frameLimit = (int)Game_main_menu_image;
-    if (const char* envFrames = SDL_getenv("LUCE_MENU_FRAMES"))
+    if (const char* envFrames = SDL_getenv("CUTEKALI_MENU_FRAMES"))
     {
         const int v = SDL_atoi(envFrames);
         if (v > 0 && v < frameLimit) frameLimit = v;

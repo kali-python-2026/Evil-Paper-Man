@@ -10,7 +10,7 @@ namespace SDL5
 	// - Init()  打开 SDL 手柄子系统，并把已经插着的设备接进来
 	// - HandleEvent()  主循环里每个事件丢进来：连接 / 断开 / 按下 / 松开
 	// - 按下松开通过回调抛给窗口（设置页绑定、游戏内移动都靠它）
-	// - 没有实体手柄时可用 LUCE_PAD_SELFTEST=1 接一个虚拟手柄自测
+	// - 没有实体手柄时可用 CUTEKALI_PAD_SELFTEST=1 接一个虚拟手柄自测
 	struct Gamepad
 	{
 		SDL_Gamepad* pad = nullptr;            // 当前打开的手柄（同一时间只跟 1 个）
@@ -19,7 +19,7 @@ namespace SDL5
 		SDL_JoystickID vpadId = 0;             // 自测用的虚拟手柄 id
 		Uint64 lastTestMs = 0;                 // 自测节流
 		bool testDown = false;                 // 自测按钮当前是否处于按下状态
-		int testButton = SDL_GAMEPAD_BUTTON_DPAD_UP;   // 自测注入哪个按钮（LUCE_PAD_SELFTEST_BTN 可改）
+		int testButton = SDL_GAMEPAD_BUTTON_DPAD_UP;   // 自测注入哪个按钮（CUTEKALI_PAD_SELFTEST_BTN 可改）
 
 		std::function<void(int)> onButtonDown; // 参数是 SDL_GamepadButton
 		std::function<void(int)> onButtonUp;
@@ -60,7 +60,7 @@ namespace SDL5
 		static int ButtonCount() { return SDL_GAMEPAD_BUTTON_COUNT; }
 
 		// 打开手柄子系统 + 接管已插着的设备；
-		// 设了 LUCE_PAD_SELFTEST=1 时额外挂一个虚拟手柄用于自测
+		// 设了 CUTEKALI_PAD_SELFTEST=1 时额外挂一个虚拟手柄用于自测
 		bool Init()
 		{
 			if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
@@ -83,13 +83,13 @@ namespace SDL5
 			}
 			SDL_free(ids);
 
-			const char* env = SDL_getenv("LUCE_PAD_SELFTEST");
+			const char* env = SDL_getenv("CUTEKALI_PAD_SELFTEST");
 			if (env && env[0] == '1')
 			{
 				selftest = true;
 
 				// 注入哪个按钮：默认十字键上（DPAD_UP），测撤销可以传 4（BACK）
-				const char* btnEnv = SDL_getenv("LUCE_PAD_SELFTEST_BTN");
+				const char* btnEnv = SDL_getenv("CUTEKALI_PAD_SELFTEST_BTN");
 				if (btnEnv && btnEnv[0])
 				{
 					const int b = SDL_atoi(btnEnv);
@@ -180,7 +180,7 @@ namespace SDL5
 			desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
 			desc.button_mask = 0xFFFFFFFFu;
 			desc.axis_mask = 0xFFFFFFFFu;
-			desc.name = "Luce Virtual Pad";
+			desc.name = "CuteKali Virtual Pad";
 
 			vpadId = SDL_AttachVirtualJoystick(&desc);
 			if (!vpadId)
