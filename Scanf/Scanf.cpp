@@ -13,6 +13,9 @@
 //   曲线（B）：左键点 4 下 -> 起点 P0、控制点 C1、C2、终点 P3
 //              -> 三次贝塞尔采样成折线 -> 按当前粗细挤成一条色带
 //              [ ] 调粗细，控制柄在编辑器里画虚线提示，不进导出
+//   圆/椭圆（O）：左键点外接框的两个对角 -> 圆或椭圆；A 切实心/空心，S 切「正圆」
+//   正多边形（N）：左键点圆心、再点一个顶点 -> 边数 , . 调（3~64），同样 A 切实心/空心
+//              多边形的「角度」由第二个点定：点在右边是尖朝右，点在下面就是尖朝下
 //
 // 控制台（项目叫 Scanf，敲字是本行）：
 //     "260 251 690 518 419 764"   3 个点 = 一个三角
@@ -77,6 +80,13 @@ struct Fill { SDL_Color col; std::vector<int> runs; int px = 0; };
 // 矩形框：两点定对角，四条直带围一圈（圆头在角上叠成实角），框里的空白留给填充
 struct RectS { Pt a, b; float w; SDL_Color col; };
 
+// 圆 / 椭圆：中心 + 两个半轴，filled 决定是实心片还是空心环（空心环的带宽就是当前粗细 w）
+// 手感跟矩形一致：点外接框的两个对角就能成形，正圆由 S 键锁定（rx = ry = 长边的一半）
+struct Ell { Pt c; float rx, ry; float w; bool filled; SDL_Color col; };
+
+// 正多边形：中心 + 外接圆半径 + 边数 + 起始角。第二个点既定半径也定角度（尖朝哪儿）
+struct Poly { Pt c; float r; int n; float rot; float w; bool filled; SDL_Color col; };
+
 // 像素块：一整块 RGBA 位图（1 画布像素 = 1 图素）。
 // 移动工具要把「矩形里的所有像素」整块搬走，而填充/直线/曲线这些是矢量件、没法从中间抠一块，
 // 所以第一次拖的时候把当前画布烧成位图：底图（挖掉选区）+ 补丁（选区里那块），之后两者整体平移。
@@ -89,14 +99,17 @@ struct Pix
 	bool premul = false;               // rgba 里存的是「乘过 alpha」的预乘值（载入画布的半透明像素 / 烧出来的底片）
 };
 
-// 一件作品：三角 / 曲线（含直线）/ 填充 / 矩形框 / 像素块。放进同一个列表，靠顺序决定叠放（后画的盖前面）
+// 一件作品：三角 / 曲线（含直线）/ 填充 / 矩形框 / 圆 / 正多边形 / 像素块。
+// 放进同一个列表，靠顺序决定叠放（后画的盖前面）
 struct Item
 {
-	int      kind;       // 0 = 三角, 1 = 曲线, 2 = 直线, 3 = 填充, 4 = 矩形, 6 = 像素块
+	int      kind;       // 0 = 三角, 1 = 曲线, 2 = 直线, 3 = 填充, 4 = 矩形, 6 = 像素块, 8 = 圆, 9 = 正多边形
 	Tri      tri{};
 	Curve    curve{};
 	Fill     fill{};
 	RectS    rect{};
+	Ell      ell{};
+	Poly     poly{};
 	std::shared_ptr<Pix> pix;   // 像素块（底图 / 补丁共用这套），空表示不是像素件
 	int      px = 0, py = 0;    // 像素块左上角落在画布的哪一格
 	SDL_Rect clip{ 0, 0, 0, 0 }; // 像素块的裁剪框（画布坐标，w/h 为 0 表示不裁）：补丁不许拖出矩形框
@@ -111,6 +124,8 @@ static constexpr int TOOL_RECT = 4;
 static constexpr int TOOL_MOVE = 5;
 static constexpr int TOOL_PIX = 6;    // 内部件：烧成位图的那一块（不是可选工具）
 static constexpr int TOOL_ERASE = 7;  // 橡皮：直接抹掉画布像素的 alpha
+static constexpr int TOOL_ELL = 8;    // 圆 / 椭圆
+static constexpr int TOOL_POLY = 9;   // 正多边形（边数固定，用 , . 调）
 
 // 直线也用 Curve 存：控制点放在连线的 1/3、2/3 处，贝塞尔退化成一条精确的直带，
 // 渲染、导出、撤销全部复用同一条通路，不额外写几何代码。
@@ -131,6 +146,8 @@ static const char* ToolName(int t)
 	if (t == TOOL_MOVE) return "移动";
 	if (t == TOOL_PIX)  return "像素块";
 	if (t == TOOL_ERASE) return "橡皮";
+	if (t == TOOL_ELL)  return "圆";
+	if (t == TOOL_POLY) return "正多边形";
 	return "曲线";
 }
 
@@ -361,6 +378,14 @@ static void BezierAt(const Curve& c, float t, float& x, float& y)
 // 判据只看 w，不看缩放 —— 这样屏幕和导出永远一致
 static bool g_squareEnds = true;
 
+// 圆 / 正多边形工具的状态：
+//   g_shapeFill = true  -> 实心（三角扇铺满整块）
+//   g_shapeFill = false -> 空心（只画一圈带宽 = 当前粗细），跟矩形/三角的「先选色再成形」一致
+// 放在全局，是因为预览、落件、导出三处都要读同一个开关，不然画前画后对不上
+static bool g_shapeFill = true;         // A 键切
+static bool g_circleUniform = false;    // S 键切：true = 强制 rx = ry（真圆），false = 按外接框拉成椭圆
+static int  g_polySides = 6;            // 正多边形边数，, . 调，范围 3~64
+
 // 像素对齐：画布坐标是「格线」坐标，用户点 (275,519) 指的是第 275 列、第 519 行那一格，
 // 而 1px 带子的中心要落在格子中心 (519.5) 才刚好压住一整行像素。
 // 所以奇数宽度（1、3、5…）整条带子挪半个画布像素；偶数宽度本来就对称，不挪。
@@ -559,6 +584,264 @@ static bool TriHas(const Tri& t, float x, float y)
 	return !(neg && pos);
 }
 
+// ---------- 圆 / 椭圆 / 正多边形 ----------
+// 顶点数只按「画布里的半径」定，跟屏幕缩放无关：预览和导出 PNG 用同一套顶点，1:1 完全重合。
+// 1.15 是经验系数（r=100 约 115 段），半径再大也不会超过 160 段 —— 多了画布也就 1000 格
+static int RingSegs(float radius)
+{
+	int n = (int)std::lround(radius * 1.15f);
+	return std::clamp(n, 24, 160);
+}
+
+static void EllPoints(const Ell& e, std::vector<Pt>& out)
+{
+	int segs = RingSegs((std::max)(e.rx, e.ry));
+	out.resize((size_t)segs);
+	for (int i = 0; i < segs; ++i)
+	{
+		float a = 6.2831853f * (float)i / (float)segs;
+		out[i] = Pt{ e.c.x + e.rx * std::cos(a), e.c.y + e.ry * std::sin(a) };
+	}
+}
+
+static void PolyPoints(const Poly& p, std::vector<Pt>& out)
+{
+	int n = std::clamp(p.n, 3, 64);
+	out.resize((size_t)n);
+	for (int i = 0; i < n; ++i)
+	{
+		float a = p.rot + 6.2831853f * (float)i / (float)n;
+		out[i] = Pt{ p.c.x + p.r * std::cos(a), p.c.y + p.r * std::sin(a) };
+	}
+}
+
+// 实心：以中心为扇心，把一圈凸顶点铺成三角扇（椭圆和正多边形都是凸的，扇形三角化就够）。
+// 顶点整体挪半格，跟 TriFill 同一个规矩 —— 1px 边界正好压在格线上，放大不糊
+static void FillRing(SDL_Renderer* r, const std::vector<Pt>& ring, const Pt& center, const View& v, SDL_Color col)
+{
+	if (ring.size() < 3) return;
+	SDL_FColor fc = ColF(col);
+	float d = 0.5f * v.scale;
+	std::vector<SDL_Vertex> vs;
+	vs.reserve(ring.size() * 3);
+	auto V = [&](float x, float y)
+	{
+		SDL_Vertex vt;
+		vt.position = SDL_FPoint{ v.sx(x) + d, v.sy(y) + d };
+		vt.color = fc;
+		vt.tex_coord = SDL_FPoint{ 0, 0 };
+		vs.push_back(vt);
+	};
+	for (size_t i = 0; i < ring.size(); ++i)
+	{
+		const Pt& a = ring[i];
+		const Pt& b = ring[(i + 1) % ring.size()];
+		V(center.x, center.y);
+		V(a.x, a.y);
+		V(b.x, b.y);
+	}
+	SDL_RenderGeometry(r, nullptr, vs.data(), (int)vs.size(), nullptr, 0);
+}
+
+// 把一串「屏幕坐标」点挤成带宽的折线 / 闭环。
+// 斜接规则跟 StrokeCurve 完全一致：法线取相邻两段的平均、长度按 1/cos 拉伸、上限 2 倍半宽。
+// closed = true 时首尾相连，接缝处「上一段」取最后一段，所以圆和正多边形都是无缝的环；
+// 于是描边宽度、外扩量跟直线 / 矩形带子同一套调子（不描边外扩、不抗锯齿）。
+static void StrokePolyline(SDL_Renderer* r, const std::vector<SDL_FPoint>& P, bool closed, float hw, SDL_Color col)
+{
+	int n = (int)P.size();
+	if (n < 2) return;
+	if (closed && n < 3) return;
+	if (hw < 0.5f) hw = 0.5f;
+
+	// 第 i 段 = P[i] -> P[i+1] 的右手法线（长度已归一）；退化段返回 0，调用处会跳过它
+	auto segNormal = [&](int i, float& nx, float& ny)
+	{
+		const SDL_FPoint& a = P[(size_t)i];
+		const SDL_FPoint& b = P[(size_t)((i + 1) % n)];
+		float dx = b.x - a.x, dy = b.y - a.y;
+		float L = std::sqrt(dx * dx + dy * dy);
+		if (L < 1e-4f) { nx = 0.0f; ny = 0.0f; return; }
+		nx = -dy / L; ny = dx / L;
+	};
+
+	std::vector<SDL_FPoint> Lp((size_t)n), Rp((size_t)n);
+	for (int i = 0; i < n; ++i)
+	{
+		bool hasPrev = closed || i > 0;
+		bool hasNext = closed || i < n - 1;
+		float ax = 0, ay = 0, bx = 0, by = 0;
+		if (hasPrev) segNormal((i - 1 + n) % n, ax, ay);
+		if (hasNext) segNormal(i, bx, by);
+
+		float nx = 0.0f, ny = 0.0f;
+		if (ax == 0.0f && ay == 0.0f)      { nx = bx; ny = by; }   // 端头，只有一段
+		else if (bx == 0.0f && by == 0.0f) { nx = ax; ny = ay; }
+		else
+		{
+			float mx = ax + bx, my = ay + by;
+			float lm = std::sqrt(mx * mx + my * my);
+			if (lm < 1e-4f) { nx = ax; ny = ay; }                  // 来回折，两段正好反向
+			else
+			{
+				mx /= lm; my /= lm;
+				float dot = mx * ax + my * ay;
+				float k = (dot > 0.5f) ? 1.0f / dot : 2.0f;        // 夹角 < 60° 就截断，别炸出长角
+				nx = mx * k; ny = my * k;
+			}
+		}
+		Lp[i] = SDL_FPoint{ P[i].x + nx * hw, P[i].y + ny * hw };
+		Rp[i] = SDL_FPoint{ P[i].x - nx * hw, P[i].y - ny * hw };
+	}
+
+	SDL_FColor fc = ColF(col);
+	std::vector<SDL_Vertex> buf;
+	buf.reserve((size_t)n * 6 + 96);
+	auto V = [&](float x, float y)
+	{
+		SDL_Vertex vt;
+		vt.position = SDL_FPoint{ x, y };
+		vt.color = fc;
+		vt.tex_coord = SDL_FPoint{ 0, 0 };
+		buf.push_back(vt);
+	};
+	int segs = closed ? n : n - 1;
+	for (int i = 0; i < segs; ++i)
+	{
+		int j = (i + 1) % n;
+		V(Lp[i].x, Lp[i].y); V(Lp[j].x, Lp[j].y); V(Rp[j].x, Rp[j].y);
+		V(Lp[i].x, Lp[i].y); V(Rp[j].x, Rp[j].y); V(Rp[i].x, Rp[i].y);
+	}
+	// 开放折线两端补半个圆（和 StrokeCurve 的圆头同形）；方头模式不补，直接切在端点上
+	if (!closed && !g_squareEnds)
+	{
+		auto cap = [&](float cx, float cy)
+		{
+			const int CSEG = 12;
+			for (int i = 0; i < CSEG; ++i)
+			{
+				float a0 = 6.2831853f * (float)i / CSEG, a1 = 6.2831853f * (float)(i + 1) / CSEG;
+				V(cx, cy);
+				V(cx + hw * std::cos(a0), cy + hw * std::sin(a0));
+				V(cx + hw * std::cos(a1), cy + hw * std::sin(a1));
+			}
+		};
+		cap(P[0].x, P[0].y);
+		cap(P[(size_t)n - 1].x, P[(size_t)n - 1].y);
+	}
+	if (!buf.empty()) SDL_RenderGeometry(r, nullptr, buf.data(), (int)buf.size(), nullptr, 0);
+}
+
+// 圆 / 椭圆：实心走三角扇，空心把椭圆采样成闭环再挤带子（带宽 = e.w，跟直线同一档粗细）
+static void EllDraw(SDL_Renderer* r, const Ell& e, const View& v, SDL_Color col)
+{
+	if (e.rx < 0.5f && e.ry < 0.5f) return;
+	std::vector<Pt> ring;
+	EllPoints(e, ring);
+	if (e.filled) { FillRing(r, ring, e.c, v, col); return; }
+
+	float hw = (std::max)(1.0f, e.w) * 0.5f * v.scale;
+	std::vector<SDL_FPoint> sp;
+	sp.reserve(ring.size());
+	for (const Pt& p : ring) sp.push_back(SDL_FPoint{ v.sx(p.x), v.sy(p.y) });
+	StrokePolyline(r, sp, true, hw, col);
+}
+
+// 正多边形：同样是实心三角扇 / 空心闭环带子，只是顶点由边数决定（3 边就是三角形，64 边接近圆）
+static void PolyDraw(SDL_Renderer* r, const Poly& p, const View& v, SDL_Color col)
+{
+	if (p.r < 0.5f) return;
+	std::vector<Pt> ring;
+	PolyPoints(p, ring);
+	if (p.filled) { FillRing(r, ring, p.c, v, col); return; }
+
+	float hw = (std::max)(1.0f, p.w) * 0.5f * v.scale;
+	std::vector<SDL_FPoint> sp;
+	sp.reserve(ring.size());
+	for (const Pt& q : ring) sp.push_back(SDL_FPoint{ v.sx(q.x), v.sy(q.y) });
+	StrokePolyline(r, sp, true, hw, col);
+}
+
+// 椭圆的外接框（空心时把带子的半宽也算进去，拖动夹紧才不会漏出画布）
+static void EllBox(const Ell& e, int& minX, int& minY, int& maxX, int& maxY)
+{
+	float pad = e.filled ? 0.0f : (std::max)(1.0f, e.w) * 0.5f;
+	minX = (int)std::floor(e.c.x - e.rx - pad);
+	maxX = (int)std::ceil(e.c.x + e.rx + pad);
+	minY = (int)std::floor(e.c.y - e.ry - pad);
+	maxY = (int)std::ceil(e.c.y + e.ry + pad);
+}
+
+static void PolyBox(const Poly& p, int& minX, int& minY, int& maxX, int& maxY)
+{
+	std::vector<Pt> ring;
+	PolyPoints(p, ring);
+	float pad = p.filled ? 0.0f : (std::max)(1.0f, p.w) * 0.5f;
+	float lx = CANVAS_W, ly = CANVAS_H, rx = 0.0f, ry = 0.0f;
+	for (const Pt& q : ring)
+	{
+		lx = (std::min)(lx, q.x); rx = (std::max)(rx, q.x);
+		ly = (std::min)(ly, q.y); ry = (std::max)(ry, q.y);
+	}
+	minX = (int)std::floor(lx - pad); maxX = (int)std::ceil(rx + pad);
+	minY = (int)std::floor(ly - pad); maxY = (int)std::ceil(ry + pad);
+}
+
+// 这一格是不是落在这块椭圆 / 多边形里（移动工具抓块用；椭圆按归一化半径判，多边形按叉积同号判）
+static bool EllHas(const Ell& e, float x, float y)
+{
+	if (e.rx < 0.5f || e.ry < 0.5f) return false;
+	float u = (x - e.c.x) / e.rx, w = (y - e.c.y) / e.ry;
+	return u * u + w * w <= 1.0f;
+}
+
+static bool PolyHas(const Poly& p, float x, float y)
+{
+	int n = std::clamp(p.n, 3, 64);
+	int sgn = 0;
+	for (int i = 0; i < n; ++i)
+	{
+		float a0 = p.rot + 6.2831853f * (float)i / (float)n;
+		float a1 = p.rot + 6.2831853f * (float)((i + 1) % n) / (float)n;
+		float ax = p.c.x + p.r * std::cos(a0), ay = p.c.y + p.r * std::sin(a0);
+		float bx = p.c.x + p.r * std::cos(a1), by = p.c.y + p.r * std::sin(a1);
+		float cr = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+		int s = (cr > 0.0f) ? 1 : (cr < 0.0f ? -1 : 0);
+		if (s == 0) continue;
+		if (sgn == 0) sgn = s;
+		else if (s != sgn) return false;
+	}
+	return true;
+}
+
+// 两点定形：外接框的两个对角 -> 圆 / 椭圆。预览和落件都调这一个函数，保证画前画后一模一样
+static Ell EllFromCorners(const Pt& a, const Pt& b, float w, bool filled, SDL_Color col)
+{
+	Ell e{};
+	e.c  = Pt{ (a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f };
+	e.rx = std::fabs(b.x - a.x) * 0.5f;
+	e.ry = std::fabs(b.y - a.y) * 0.5f;
+	if (g_circleUniform)
+	{
+		float rad = (std::max)(e.rx, e.ry);
+		e.rx = e.ry = rad;      // S 键锁正圆：取长边的一半，短边方向自然被撑成一个正圆
+	}
+	e.w = w; e.filled = filled; e.col = col;
+	return e;
+}
+
+// 圆心 + 一个顶点 -> 正多边形：半径和起始角都由第二个点给，边数取全局 g_polySides
+static Poly PolyFromCenter(const Pt& c, const Pt& v, float w, bool filled, SDL_Color col)
+{
+	Poly p{};
+	p.c   = c;
+	p.r   = std::hypot(v.x - c.x, v.y - c.y);
+	p.rot = std::atan2(v.y - c.y, v.x - c.x);
+	p.n   = std::clamp(g_polySides, 3, 64);
+	p.w = w; p.filled = filled; p.col = col;
+	return p;
+}
+
 // 控制多边形的虚线（纯编辑辅助）
 static void DashLine(SDL_Renderer* r, float x0, float y0, float x1, float y1, float dash = 7.0f)
 {
@@ -745,6 +1028,8 @@ static void DrawArtwork(SDL_Renderer* r, const std::vector<Item>& items, bool wi
 		else if (it.kind == TOOL_TRI)       TriFill(r, it.tri, one, it.tri.col);
 		else if (it.kind == TOOL_FILL) { if (withFills) FillDraw(r, it.fill, one); }
 		else if (it.kind == TOOL_RECT) { if (!it.ghost) RectStroke(r, it.rect, one, it.rect.col); }
+		else if (it.kind == TOOL_ELL)      EllDraw(r, it.ell, one, it.ell.col);
+		else if (it.kind == TOOL_POLY)     PolyDraw(r, it.poly, one, it.poly.col);
 		// 直线用圆头，和曲线一致；端头会往外鼓半个宽度
 		else                           StrokeCurve(r, it.curve, one, it.curve.col, -1.0f, !g_squareEnds);
 	}
@@ -1028,7 +1313,9 @@ int main()
 
 	Log("[Scanf] 画布 %.0f x %.0f，窗口 %d x %d\n", CANVAS_W, CANVAS_H, winW, winH);
 	Log("[Scanf] 三角：左键点 3 下 | 曲线：左键点 4 下（起点/控制1/控制2/终点）\n");
-	Log("[Scanf] T 三角 B 曲线 L 直线 D 矩形 F 填充 M 移动 X 橡皮 C 端头 方/圆 [ ] 粗细 1-8 选色 Ctrl+Z 撤销 E 描边 G 网格 R 清空 F12 保存 ESC 退出\n");
+	Log("[Scanf] 圆：点外接框两角（O）| 正多边形：点圆心 + 一个顶点（N），, . 调边数\n");
+	Log("[Scanf] T 三角 B 曲线 L 直线 D 矩形 O 圆 N 多边形 F 填充 M 移动 X 橡皮 C 端头 方/圆 [ ] 粗细 1-8 选色 Ctrl+Z 撤销 E 描边 G 网格 R 清空 F12 保存 ESC 退出\n");
+	Log("[Scanf] 圆/多边形 A 切实心/空心 S 切正圆；控制台 circle / poly / sides N / shape fill|stroke\n");
 	Log("[Scanf] 滚轮/中键拖 缩放，右键拖 平移，0 复位；控制台 zoom <倍率> / fit\n");
 	Log("[Scanf] P 打开 36 色色板（1-8 仍是顶栏快选），ESC 先关色板再退出\n");
 
@@ -1059,13 +1346,16 @@ int main()
 	bool  showPal = false;          // P 打开的 36 色弹板
 	bool  running = true;
 
-	// 移动工具：按住左键拖一块色块（填充块 / 三角块 / 矩形里的所有像素）到别处。
+	// 移动工具：按住左键拖一块色块（填充块 / 三角块 / 圆 / 正多边形 / 矩形里的所有像素）到别处。
 	// dragKind: 0 没在拖 / 1 拖填充 / 2 拖三角 / 3 拖矩形选区里的像素（位图补丁）
+	//           4 拖圆 / 椭圆 / 5 拖正多边形
 	// runs/三角顶点先存一份原件，每次从原件算偏移
 	int   dragKind = 0;
 	int   dragIdx = -1;
 	std::vector<int> dragRuns0;     // 拖动前的原始扫描线段，每次都从它算偏移，不会累积误差
 	Tri   dragTri0{};
+	Ell   dragEll0{};               // 拖圆时存的原始几何：只改圆心，半径和粗细一个字节都不动
+	Poly  dragPoly0{};
 	int   dragSelX0 = 0, dragSelY0 = 0, dragSelW = 0, dragSelH = 0;   // 像素拖动：选区左上角 + 尺寸
 	std::vector<std::vector<Item>> undoSnaps;   // 「烧成位图」前的整份 items 快照，撤销时整份还原
 	int   dragMinY = 0, dragMaxY = 0, dragMinX = 0, dragMaxX = 0;
@@ -1262,11 +1552,12 @@ int main()
 		Log("[选色] 槽 %d  #%02X%02X%02X\n", i + 1, PALETTE[i].r, PALETTE[i].g, PALETTE[i].b);
 	};
 
-	// 加一个点：三角攒 3 个、曲线攒 4 个、直线攒 2 个就落一件
+	// 加一个点：三角攒 3 个、曲线攒 4 个，直线/矩形/圆/正多边形都是两点成形（第二个点即时落件）
 	auto addPoint = [&](Pt p)
 	{
 		pending.push_back(p);
-		int need = (tool == TOOL_TRI) ? 3 : ((tool == TOOL_LINE || tool == TOOL_RECT) ? 2 : 4);
+		int need = (tool == TOOL_TRI) ? 3
+			: ((tool == TOOL_LINE || tool == TOOL_RECT || tool == TOOL_ELL || tool == TOOL_POLY) ? 2 : 4);
 		Log("[待定 %zu/%d] (%d, %d)\n", pending.size(), need, (int)p.x, (int)p.y);
 		if ((int)pending.size() < need) return;
 
@@ -1329,6 +1620,46 @@ int main()
 				items.size(), (int)q.a.x, (int)q.a.y, (int)q.b.x, (int)q.b.y, w, h, q.w,
 				q.col.r, q.col.g, q.col.b);
 			say("矩形 #" + std::to_string(items.size()));
+		}
+		else if (tool == TOOL_ELL)
+		{
+			// 外接框两角 -> 圆心 + 半轴。太扁（任一边 < 2）就当没点过，别留一个看不见的件
+			Ell e = EllFromCorners(pending[0], pending[1], penW, g_shapeFill, curColor);
+			if (e.rx < 1.0f || e.ry < 1.0f)
+			{
+				Log("[圆] 外接框太窄，忽略（%.0f x %.0f）\n", e.rx * 2.0f, e.ry * 2.0f);
+				say("太扁了，换个位置");
+				pending.pop_back();
+				return;
+			}
+			Item it{ TOOL_ELL };
+			it.ell = e;
+			items.push_back(it);
+			pending.clear();
+			Log("[圆 #%zu] 心 (%d,%d)  rx %.0f ry %.0f  %s  宽 %.0f  色 #%02X%02X%02X\n",
+				items.size(), (int)e.c.x, (int)e.c.y, e.rx, e.ry, e.filled ? "实心" : "空心", e.w,
+				e.col.r, e.col.g, e.col.b);
+			say((e.filled ? "实心" : "空心") + std::string("圆 #") + std::to_string(items.size()));
+		}
+		else if (tool == TOOL_POLY)
+		{
+			// 圆心 + 一个顶点：半径和「尖朝哪儿」都由第二个点给
+			Poly py = PolyFromCenter(pending[0], pending[1], penW, g_shapeFill, curColor);
+			if (py.r < 2.0f)
+			{
+				Log("[正多边形] 半径太小，忽略（%.2f）\n", py.r);
+				say("半径太小，点远一点");
+				pending.pop_back();
+				return;
+			}
+			Item it{ TOOL_POLY };
+			it.poly = py;
+			items.push_back(it);
+			pending.clear();
+			Log("[正多边形 #%zu] 心 (%d,%d)  %d 边  半径 %.0f  起角 %.1f°  %s  宽 %.0f  色 #%02X%02X%02X\n",
+				items.size(), (int)py.c.x, (int)py.c.y, py.n, py.r, py.rot * 57.29578f,
+				py.filled ? "实心" : "空心", py.w, py.col.r, py.col.g, py.col.b);
+			say(std::to_string(py.n) + " 边形 #" + std::to_string(items.size()));
 		}
 		else
 		{
@@ -1578,6 +1909,29 @@ int main()
 				say("抓住三角块，拖到别处松手");
 				return;
 			}
+			if (it.kind == TOOL_ELL && EllHas(it.ell, (float)x, (float)y))
+			{
+				dragKind = 4; dragIdx = i;
+				dragEll0 = it.ell;
+				EllBox(it.ell, dragMinX, dragMinY, dragMaxX, dragMaxY);
+				dragFromX = at.x; dragFromY = at.y;
+				dragDX = dragDY = 0;
+				Log("[移动] 抓住圆 #%d  心 (%d,%d)  rx %.0f ry %.0f\n",
+					i + 1, (int)it.ell.c.x, (int)it.ell.c.y, it.ell.rx, it.ell.ry);
+				say("抓住圆块，拖到别处松手");
+				return;
+			}
+			if (it.kind == TOOL_POLY && PolyHas(it.poly, (float)x, (float)y))
+			{
+				dragKind = 5; dragIdx = i;
+				dragPoly0 = it.poly;
+				PolyBox(it.poly, dragMinX, dragMinY, dragMaxX, dragMaxY);
+				dragFromX = at.x; dragFromY = at.y;
+				dragDX = dragDY = 0;
+				Log("[移动] 抓住正多边形 #%d  %d 边  半径 %.0f\n", i + 1, it.poly.n, it.poly.r);
+				say("抓住多边形块，拖到别处松手");
+				return;
+			}
 		}
 		Log("[移动] (%d,%d) 这里没有色块\n", x, y);
 	};
@@ -1618,6 +1972,19 @@ int main()
 			items[dragIdx].px = dragSelX0 + dx;
 			items[dragIdx].py = dragSelY0 + dy;
 		}
+		else if (dragKind == 4)
+		{
+			// 圆只挪圆心：半轴、粗细、实心开关全部照原件，拖多少次半径都不会变
+			Ell& e = items[dragIdx].ell;
+			e = dragEll0;
+			e.c.x += (float)dx; e.c.y += (float)dy;
+		}
+		else if (dragKind == 5)
+		{
+			Poly& p = items[dragIdx].poly;
+			p = dragPoly0;
+			p.c.x += (float)dx; p.c.y += (float)dy;
+		}
 	};
 
 	auto endDrag = [&]()
@@ -1634,8 +2001,9 @@ int main()
 		}
 		else
 		{
-			Log("[移动] #%d %s 偏移 (%d,%d)\n", dragIdx + 1,
-				dragKind == 1 ? "填充" : "三角", dragDX, dragDY);
+			const char* what = (dragKind == 1) ? "填充" : (dragKind == 2) ? "三角"
+			                 : (dragKind == 4) ? "圆"   : "正多边形";
+			Log("[移动] #%d %s 偏移 (%d,%d)\n", dragIdx + 1, what, dragDX, dragDY);
 			if (dragDX || dragDY)
 				say("色块移到 (" + std::to_string(dragDX) + ", " + std::to_string(dragDY) + ")");
 		}
@@ -1732,6 +2100,7 @@ int main()
 	// 完整命令表（和 "help" 打印的一致）：
 	//   文件/画布  save · undo · clear · open <路径> · unref · opencanvas <路径> · refalpha 0~1|0~100
 	//   工具       tri · line · curve · rect [x0 y0 x1 y1] · fill [x y] · move · erase
+	//              circle/ellipse [x0 y0 x1 y1] · poly/polygon [cx cy vx vy] · sides N · shape fill|stroke · uniform on|off
 	//   样式       width N · color R G B · slot N（把当前色存进槽 N，会落盘）
 	//   视图       zoom N · fit · pixelview on/off · grid · edge · cap round|square
 	//   其它       palette · state（打印视图参数，排 bug 用）· help · quit
@@ -1825,7 +2194,62 @@ int main()
 			else { tool = TOOL_RECT; pending.clear(); Log("[工具] 矩形，左键点对角两点\n"); }
 			return;
 		}
-		if (w == "move") { tool = TOOL_MOVE; pending.clear(); Log("[工具] 移动：矩形框内拖 = 搬走框里所有像素；框外拖 = 搬填充块 / 三角块\n"); return; }
+		if (w == "move") { tool = TOOL_MOVE; pending.clear(); Log("[工具] 移动：矩形框内拖 = 搬走框里所有像素；框外拖 = 搬填充块 / 三角块 / 圆 / 多边形\n"); return; }
+		if (w == "circle" || w == "ell" || w == "ellipse")
+		{
+			std::vector<float> n;
+			CollectNums(line.substr(line.find(w) + w.size()), n);
+			if (n.size() >= 4)   // circle x0 y0 x1 y1：直接按外接框落一个
+			{
+				int keep = tool;
+				tool = TOOL_ELL; pending.clear();
+				addPoint(Pt{ std::floor(n[0]), std::floor(n[1]) });
+				addPoint(Pt{ std::floor(n[2]), std::floor(n[3]) });
+				tool = keep;
+			}
+			else { tool = TOOL_ELL; pending.clear(); Log("[工具] 圆/椭圆：左键点外接框两角，%s；S 键切正圆\n", g_shapeFill ? "实心" : "空心"); }
+			return;
+		}
+		if (w == "poly" || w == "polygon")
+		{
+			std::vector<float> n;
+			CollectNums(line.substr(line.find(w) + w.size()), n);
+			if (n.size() >= 4)   // poly cx cy vx vy：圆心 + 一个顶点
+			{
+				int keep = tool;
+				tool = TOOL_POLY; pending.clear();
+				addPoint(Pt{ std::floor(n[0]), std::floor(n[1]) });
+				addPoint(Pt{ std::floor(n[2]), std::floor(n[3]) });
+				tool = keep;
+			}
+			else { tool = TOOL_POLY; pending.clear(); Log("[工具] 正多边形：左键点圆心、再点一个顶点，%d 边，%s\n", g_polySides, g_shapeFill ? "实心" : "空心"); }
+			return;
+		}
+		if (w == "sides")     // 正多边形边数
+		{
+			std::vector<float> n;
+			CollectNums(line.substr(line.find(w) + w.size()), n);
+			if (!n.empty()) { g_polySides = std::clamp((int)n[0], 3, 64); Log("[边数] %d\n", g_polySides); }
+			return;
+		}
+		if (w == "shape")     // 实心 / 空心（圆和多边形共用一个开关）
+		{
+			std::string a = FirstWord(line.substr(line.find(w) + w.size()));
+			if (a == "fill" || a == "solid" || a == "on")       g_shapeFill = true;
+			else if (a == "stroke" || a == "hollow" || a == "off") g_shapeFill = false;
+			else g_shapeFill = !g_shapeFill;
+			Log("[实心] %s\n", g_shapeFill ? "实心" : "空心");
+			return;
+		}
+		if (w == "uniform")   // 正圆开关（S 键的控制台版）
+		{
+			std::string a = FirstWord(line.substr(line.find(w) + w.size()));
+			if (a == "on")  g_circleUniform = true;
+			else if (a == "off") g_circleUniform = false;
+			else g_circleUniform = !g_circleUniform;
+			Log("[正圆] %s\n", g_circleUniform ? "开" : "关");
+			return;
+		}
 		if (w == "erase" || w == "eraser") { tool = TOOL_ERASE; pending.clear(); Log("[工具] 橡皮，笔刷边长 %.0f\n", penW); return; }
 		if (w == "width")
 		{
@@ -2034,8 +2458,32 @@ int main()
 				else if (ev.key.key == SDLK_B) { tool = TOOL_CURVE; pending.clear(); Log("[工具] 曲线，粗细 %.0f\n", penW); }
 				else if (ev.key.key == SDLK_F) { tool = TOOL_FILL; pending.clear(); Log("[工具] 填充\n"); }
 				else if (ev.key.key == SDLK_D) { tool = TOOL_RECT; pending.clear(); Log("[工具] 矩形，粗细 %.0f\n", penW); }
-				else if (ev.key.key == SDLK_M) { tool = TOOL_MOVE; pending.clear(); Log("[工具] 移动：矩形框内拖 = 搬走框里所有像素；框外拖 = 搬填充块 / 三角块\n"); }
+				else if (ev.key.key == SDLK_M) { tool = TOOL_MOVE; pending.clear(); Log("[工具] 移动：矩形框内拖 = 搬走框里所有像素；框外拖 = 搬填充块 / 三角块 / 圆 / 多边形\n"); }
 				else if (ev.key.key == SDLK_X) { tool = TOOL_ERASE; pending.clear(); Log("[工具] 橡皮，笔刷边长 %.0f（[ ] 调大小）\n", penW); }
+				else if (ev.key.key == SDLK_O) { tool = TOOL_ELL; pending.clear(); Log("[工具] 圆/椭圆，%s，%s（点外接框两角）\n", g_shapeFill ? "实心" : "空心", g_circleUniform ? "正圆" : "可拉成椭圆"); }
+				else if (ev.key.key == SDLK_N) { tool = TOOL_POLY; pending.clear(); Log("[工具] 正多边形，%d 边，%s（点圆心 + 一个顶点）\n", g_polySides, g_shapeFill ? "实心" : "空心"); }
+				else if (ev.key.key == SDLK_A)
+				{
+					g_shapeFill = !g_shapeFill;
+					Log("[实心] %s\n", g_shapeFill ? "实心" : "空心");
+					say(g_shapeFill ? "圆/多边形：实心" : "圆/多边形：空心");
+				}
+				else if (ev.key.key == SDLK_S)
+				{
+					g_circleUniform = !g_circleUniform;
+					Log("[正圆] %s\n", g_circleUniform ? "开（rx=ry）" : "关（外接框拉椭圆）");
+					say(g_circleUniform ? "正圆：开" : "正圆：关");
+				}
+				else if (ev.key.key == SDLK_COMMA)      // , 边数 -1
+				{
+					g_polySides = (std::max)(3, g_polySides - 1);
+					Log("[边数] %d\n", g_polySides);
+				}
+				else if (ev.key.key == SDLK_PERIOD)     // . 边数 +1
+				{
+					g_polySides = (std::min)(64, g_polySides + 1);
+					Log("[边数] %d\n", g_polySides);
+				}
 				else if (ev.key.key == SDLK_C)
 				{
 					g_squareEnds = !g_squareEnds;
@@ -2287,6 +2735,8 @@ int main()
 				else if (it.kind == TOOL_TRI)       TriFill(renderer, it.tri, view, it.tri.col);
 				else if (it.kind == TOOL_FILL) FillDraw(renderer, it.fill, view);
 				else if (it.kind == TOOL_RECT) { if (!it.ghost) RectStroke(renderer, it.rect, view, it.rect.col); }
+				else if (it.kind == TOOL_ELL)  EllDraw(renderer, it.ell, view, it.ell.col);
+				else if (it.kind == TOOL_POLY) PolyDraw(renderer, it.poly, view, it.poly.col);
 				else                           StrokeCurve(renderer, it.curve, view, it.curve.col, -1.0f, !g_squareEnds);
 			}
 		}
@@ -2394,6 +2844,52 @@ int main()
 					SDL_Color pc = curColor;
 					pc.a = 110;
 					RectStroke(renderer, q, view, pc);
+				}
+			}
+			else if (tool == TOOL_ELL)
+			{
+				// 圆 / 椭圆：外接框两角，虚线框 + 半透明实形预览（跟落件共用 EllFromCorners，画前画后一致）
+				if (inCanvas && !pending.empty())
+				{
+					Ell e = EllFromCorners(pending[0], cur, penW, g_shapeFill, curColor);
+					int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+					EllBox(e, bx0, by0, bx1, by1);
+					float x0 = view.sx((float)bx0), y0 = view.sy((float)by0);
+					float x1 = view.sx((float)bx1), y1 = view.sy((float)by1);
+					SDL_SetRenderDrawColor(renderer, 90, 200, 220, 150);
+					DashLine(renderer, x0, y0, x1, y0);
+					DashLine(renderer, x1, y0, x1, y1);
+					DashLine(renderer, x1, y1, x0, y1);
+					DashLine(renderer, x0, y1, x0, y0);
+
+					SDL_Color pc = curColor;
+					pc.a = 110;
+					EllDraw(renderer, e, view, pc);
+
+					// 圆心小十字：拉椭圆时好判断中心落在哪一格
+					float ccx = csx(e.c.x), ccy = csy(e.c.y);
+					SDL_SetRenderDrawColor(renderer, 255, 190, 70, 220);
+					SDL_RenderLine(renderer, ccx - 5, ccy, ccx + 5, ccy);
+					SDL_RenderLine(renderer, ccx, ccy - 5, ccx, ccy + 5);
+				}
+			}
+			else if (tool == TOOL_POLY)
+			{
+				// 正多边形：圆心 + 顶点，虚线标半径，再半透明预览整块（边数取当前 , . 值）
+				if (inCanvas && !pending.empty())
+				{
+					Poly py = PolyFromCenter(pending[0], cur, penW, g_shapeFill, curColor);
+					SDL_SetRenderDrawColor(renderer, 90, 200, 220, 150);
+					DashLine(renderer, csx(pending[0].x), csy(pending[0].y), pxCx, pxCy);
+
+					SDL_Color pc = curColor;
+					pc.a = 110;
+					PolyDraw(renderer, py, view, pc);
+
+					// 半径端点打白框：这一格就是多边形的一个角
+					SDL_SetRenderDrawColor(renderer, 236, 240, 252, 220);
+					SDL_FRect q{ pxCx - 4, pxCy - 4, 8, 8 };
+					SDL_RenderRect(renderer, &q);
 				}
 			}
 			else if (tool == TOOL_FILL)
@@ -2661,10 +3157,14 @@ int main()
 			const char* shortFill = "左键点区域内部灌色 · D 矩形 · M 移动 · Ctrl+Z 撤销";
 			const char* longRect = "矩形：左键点对角两点  ·  框内的空白可以 F 填充  ·  [ ] 粗细  ·  M 移动色块  ·  滚轮缩放";
 			const char* shortRect = "左键点对角两点成矩形 · F 填充 · M 移动 · 滚轮缩放";
-			const char* longMove = "移动：在矩形框里拖 = 搬走框内所有像素，框外拖 = 搬填充块 / 三角块（整数格平移）  ·  D 矩形  ·  F 填充  ·  Ctrl+Z 撤销";
+			const char* longMove = "移动：矩形框里拖 = 搬走框内所有像素，框外拖 = 搬填充块 / 三角块 / 圆 / 多边形（整数格平移）  ·  D 矩形  ·  F 填充  ·  Ctrl+Z 撤销";
 			const char* shortMove = "左键按住色块拖动 · D 矩形 · F 填充 · Ctrl+Z 撤销";
 			const char* longErase = "橡皮：左键按住擦，笔刷是正方形、边长 = 当前粗细  ·  [ ] 调大小  ·  Ctrl+Z 撤销一笔";
 			const char* shortErase = "左键按住擦 · [ ] 调大小 · Ctrl+Z 撤销";
+			const char* longEll = "圆/椭圆：左键点外接框两角  ·  A 切实心/空心（空心用当前粗细描边）  ·  S 锁正圆  ·  M 移动  ·  Ctrl+Z 撤销";
+			const char* shortEll = "点外接框两角成圆 · A 实心/空心 · S 正圆";
+			const char* longPoly = "正多边形：左键点圆心、再点一个顶点  ·  , . 调边数（标题栏显示当前边数）  ·  A 实心/空心  ·  M 移动  ·  Ctrl+Z 撤销";
+			const char* shortPoly = "点圆心+顶点成多边形 · , . 边数 · A 实心/空心";
 			float hintX = imgBtn.x + imgBtn.w + 14.0f;
 			float avail = swRect[0].x - hintX - 12.0f;
 			int hw = 0, hh = 0;
@@ -2674,9 +3174,11 @@ int main()
 				: (tool == TOOL_LINE ? (longFits ? longLine : shortLine)
 				: (tool == TOOL_FILL ? (longFits ? longFill : shortFill)
 				: (tool == TOOL_RECT ? (longFits ? longRect : shortRect)
+				: (tool == TOOL_ELL ? (longFits ? longEll : shortEll)
+				: (tool == TOOL_POLY ? (longFits ? longPoly : shortPoly)
 				: (tool == TOOL_MOVE ? (longFits ? longMove : shortMove)
 				: (tool == TOOL_ERASE ? (longFits ? longErase : shortErase)
-				: (longFits ? longCur : shortCur))))));
+				: (longFits ? longCur : shortCur))))))));
 			tHint.set(renderer, fontSm, hint, SDL_Color{ 150, 156, 168, 255 });
 			tHint.draw(renderer, hintX, 21.0f);
 		}
@@ -2697,25 +3199,34 @@ int main()
 
 		SDL_RenderPresent(renderer);
 
-		int nTri = 0, nLine = 0, nCur = 0, nFill = 0, nRect = 0;
+		int nTri = 0, nLine = 0, nCur = 0, nFill = 0, nRect = 0, nEll = 0, nPoly = 0;
 		for (const Item& it : items)
 		{
 			if (it.kind == TOOL_TRI) ++nTri;
 			else if (it.kind == TOOL_LINE) ++nLine;
 			else if (it.kind == TOOL_FILL) ++nFill;
 			else if (it.kind == TOOL_RECT) ++nRect;
-			else ++nCur;
+			else if (it.kind == TOOL_ELL) ++nEll;
+			else if (it.kind == TOOL_POLY) ++nPoly;
+			else if (it.kind != TOOL_PIX) ++nCur;   // 像素块不算曲线件，别把底图数进去
 		}
 
 		int needNow = (tool == TOOL_TRI) ? 3
-			: ((tool == TOOL_LINE || tool == TOOL_RECT) ? 2
+			: ((tool == TOOL_LINE || tool == TOOL_RECT || tool == TOOL_ELL || tool == TOOL_POLY) ? 2
 			: (tool == TOOL_FILL || tool == TOOL_MOVE ? 0 : 4));
+		// 圆 / 多边形工具下多带一个状态：实心还是空心；多边形再带边数
+		char shapeBuf[96] = {};
+		if (tool == TOOL_ELL || tool == TOOL_POLY)
+			snprintf(shapeBuf, sizeof(shapeBuf), "  %s%s%s  |",
+				g_shapeFill ? "实心" : "空心",
+				(tool == TOOL_ELL) ? (g_circleUniform ? " 正圆" : "") : "",
+				(tool == TOOL_POLY) ? (" " + std::to_string(g_polySides) + " 边").c_str() : "");
 		snprintf(titleBuf, sizeof(titleBuf),
-			"Scanf  |  (%d, %d) %s  |  %s 宽 %.0f 端头%s  |  缩放 %.2fx  |  三角 %d 直线 %d 曲线 %d 矩形 %d 填充 %d  待定 %zu/%d  |  色 #%02X%02X%02X",
+			"Scanf  |  (%d, %d) %s  |  %s 宽 %.0f 端头%s%s  缩放 %.2fx  |  三角 %d 直线 %d 曲线 %d 矩形 %d 圆 %d 多边形 %d 填充 %d  待定 %zu/%d  |  色 #%02X%02X%02X",
 			(int)cur.x, (int)cur.y, inCanvas ? "画布内" : "画布外",
-			ToolName(tool), penW, g_squareEnds ? "方" : "圆",
+			ToolName(tool), penW, g_squareEnds ? "方" : "圆", shapeBuf,
 			view.zoom,
-			nTri, nLine, nCur, nRect, nFill, pending.size(), needNow,
+			nTri, nLine, nCur, nRect, nEll, nPoly, nFill, pending.size(), needNow,
 			curColor.r, curColor.g, curColor.b);
 		if (strcmp(titleBuf, lastTitle) != 0)
 		{
