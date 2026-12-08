@@ -106,7 +106,8 @@ namespace
             "OutPut/resources/" + dir + name,
             "../../OutPut/resources/" + dir + name,
             "D:/Evil Paper Man/OutPut/resources/" + dir + name,
-            "D:/Evil Paper Man/Luce/resources/" + dir + name,
+            "D:/Evil Paper Man/CuteKali/resources/" + dir + name,   // 主角改名后的素材目录
+            "D:/Evil Paper Man/Luce/resources/" + dir + name,       // 旧目录，兼容用
         };
 
         std::string path;
@@ -2331,30 +2332,39 @@ bool SDL5::Window_debug::MAIN_RUN()
     // ---------- 6. 纹理 + 采样器（全局 g_albedoTexture / g_albedoSampler） ----------
     EnGine::LoadIMAGE(M_GPUDevice_Pointer);
 
-    // ---------- 6a0. 桌面图片：OutPut/resources/Desktop/Luce.png ----------
+    // ---------- 6a0. 桌面图片：OutPut/resources/Desktop/CuteKali.png ----------
     // 路径按 exe 的工作目录试三处：部署目录 resources/…、源码树 ../../OutPut/resources/…
     // 都找不到就用绝对路径兜底；缺失就整张不画（不影响别的 UI）
     // 只画这一张：以前并排的 1.png（爱心）/ 2.png（胃）/ 3.png（脑）已经不用了。
+    // 文件名跟着主角走：先找 CuteKali.png，老素材还叫 Luce.png 时也认（第二遍兜底）。
     {
         namespace fs = std::filesystem;
-        static const char* kDesktopFiles[kDesktopImageCount] = { "Luce.png" };
+        static const char* kDesktopFiles[kDesktopImageCount] = { "CuteKali.png" };
+        static const char* kDesktopLegacyNames[] = { "Luce.png" };   // 旧主角名的素材，兼容用
         for (int i = 0; i < kDesktopImageCount; ++i)
         {
-            const std::string name = kDesktopFiles[i];
-            const std::string candidates[] =
-            {
-                "resources/Desktop/" + name,
-                "../../OutPut/resources/Desktop/" + name,
-                "D:/Evil Paper Man/OutPut/resources/Desktop/" + name,
-            };
+            std::vector<std::string> names{ kDesktopFiles[i] };
+            for (const char* legacy : kDesktopLegacyNames)
+                names.push_back(legacy);
 
+            std::string name = names.front();
             std::string path;
-            for (const std::string& c : candidates)
-                if (fs::exists(c)) { path = c; break; }
+            for (const std::string& n : names)
+            {
+                const std::string candidates[] =
+                {
+                    "resources/Desktop/" + n,
+                    "../../OutPut/resources/Desktop/" + n,
+                    "D:/Evil Paper Man/OutPut/resources/Desktop/" + n,
+                };
+                for (const std::string& c : candidates)
+                    if (fs::exists(c)) { path = c; name = n; break; }
+                if (!path.empty()) break;
+            }
 
             if (path.empty())
             {
-                SDL_Log("[image] 找不到 %s，跳过这张", name.c_str());
+                SDL_Log("[image] 找不到 %s，跳过这张", names.front().c_str());
                 continue;
             }
 
@@ -2464,7 +2474,7 @@ bool SDL5::Window_debug::MAIN_RUN()
             // Q / E 只改采样格（Common.h 的 g_cuteKaliFrameIndex），几何、位置、缩放都不动。
             // 原来的分件纸片人素材还在磁盘上，没删；把这张图集挪走就会自动退回纸片人。
             instances.push_back({ { -0.70f, -0.7f, 0.30f }, 0.0f, 0.0f, 1.70f, 30, 14 });
-            SDL_Log("[frame] 帧图模式：CuteKali 改用 textures/luce_frames.png（%d 帧），按住 Q 倒序 / E 正序换帧",
+            SDL_Log("[frame] 帧图模式：CuteKali 改用 textures/cuteKali_frames.png（%d 帧），按住 Q 倒序 / E 正序换帧",
                     EnGine::CUTEKALI_FRAME_COUNT);
         }
         else

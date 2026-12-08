@@ -3567,13 +3567,20 @@ namespace EnGine
                 }
             }
 
-            // ---- CuteKali 帧图集：frames\0..102.png 离线拼成的 8 列 × 13 行、每格 392×588 ----
+            // ---- CuteKali 帧图集：frames 0..102.png 离线拼成的 8 列 × 13 行、每格 392×588 ----
             // 只上传这一张；换帧只换采样格，不动显存。图集缺失时退回原来的纸片人，不影响进游戏。
+            // 文件名跟着主角走：先找 cuteKali_frames.png，旧名 luce_frames.png 也认（兜底）。
             {
-                ImageData frImg = LoadImageRGBA("textures/luce_frames.png");
+                std::string atlasPath = "textures/cuteKali_frames.png";
+                ImageData frImg = LoadImageRGBA(atlasPath.c_str());
                 if (frImg.pixels.empty())
                 {
-                    SDL_Log("[texture] 帧图集缺失（textures/luce_frames.png），CuteKali 仍按纸片人绘制");
+                    atlasPath = "textures/luce_frames.png";          // 旧主角名的图集，兼容用
+                    frImg = LoadImageRGBA(atlasPath.c_str());
+                }
+                if (frImg.pixels.empty())
+                {
+                    SDL_Log("[texture] 帧图集缺失（textures/cuteKali_frames.png），CuteKali 仍按纸片人绘制");
                 }
                 else
                 {
@@ -3673,7 +3680,7 @@ inline bool  g_clockShow = false;
 inline float g_clockLeftPx = 0.0f;
 inline float g_clockTopPx = 0.0f;
 
-// 桌面图标贴图：OutPut/resources/Desktop 里的 Luce.png（屏幕左上角那一张）
+// 桌面图标贴图：OutPut/resources/Desktop 里的 CuteKali.png（屏幕左上角那一张；旧名 Luce.png 也认）
 // 和 UI 文字同一条路 —— 屏幕空间单位方片（material 6），只是采样的是这张 PNG。
 // 以前这里并排画三张（1.png / 2.png / 3.png，爱心 / 胃 / 脑），现在只留一张：
 // 张数就是数组长度，改动要同时改 Window.cpp 的载入循环（文件名表在那里）。
@@ -4257,7 +4264,7 @@ inline void RenderFrame
         // 几何（geom[31] / Model_TriProbe.h）与 shader 的 material==11 分支都留着，
         // 要重新打开调试就恢复下面这段。
 
-        // ===== 桌面图片：Luce.png 一张贴屏幕左上角（material 6，和文字同一条屏幕空间路径）=====
+        // ===== 桌面图片：CuteKali.png 一张贴屏幕左上角（material 6，和文字同一条屏幕空间路径）=====
         // 高取屏高 10%，宽度按原图宽高比换算；左上角起排，顶边离屏幕上沿 2%（避开顶上的占用小字）
         if (geom[20].vbuf && geom[20].ibuf && geom[20].indexCount && EnGine::g_albedoSampler)
         {
@@ -4310,7 +4317,7 @@ inline void RenderFrame
         // ===== 头像右边的三条圆角状态条（粉 / 渐青 / 棕，黑边 + 倒角）=====
         // 位置全跟着头像走：左边 = 头像左边缘(屏宽 2%) + 头像宽 + 屏宽 1.2% 的空隙；
         // 竖直和头像居中。位图按 1080p 烘，这里按 swapH/1080 等比缩放，换分辨率不会错位。
-        // 头像贴图缺失（本仓不带 Desktop/Luce.png）时也照画：位置退回屏幕左上角 2% 处，
+        // 头像贴图缺失（本仓不带 Desktop/CuteKali.png）时也照画：位置退回屏幕左上角 2% 处，
         // 不再跟着头像右边缘走 —— 三条状态条单独也能看见，不用等美术素材到位。
         const bool hasHead = g_desktopTexture[0] && g_desktopW[0] > 0 && g_desktopH[0] > 0;
         if (g_topBarsTexture && g_topBarsW > 0 && g_topBarsH > 0 &&
