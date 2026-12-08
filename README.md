@@ -26,7 +26,6 @@ Evil Paper Man/
 ├─ Scanf/                       绘图工具：Scanf.cpp + Printf.rc/ico
 ├─ OutPut/
 │  ├─ Kernel/                   全部源码（FrameWork 头文件 / MAIN 内核 / UI / Models / HLSL）
-│  ├─ static Link CRT/          第三方静态库（SDL3 全家、FreeType、libpng、Box2D、fmt、bzip2、zlib 等）
 │  └─ resources/
 │     ├─ Font/SmileySans-Oblique.ttf   得意黑（SIL OFL 1.1，可商用）
 │     └─ licenses/THIRD_PARTY_NOTICES.txt
@@ -39,11 +38,18 @@ Evil Paper Man/
 
 ## 构建
 
+**依赖走 vcpkg，仓库里不带任何预编译库。**
+
 ```powershell
+# 1) 装依赖（三元组 x64-windows-static，只装一次）
+D:\vcpkg\vcpkg install sdl3 sdl3-image sdl3-ttf sdl3-mixer sdl3-net freetype libpng box2d fmt bzip2 zlib --triplet x64-windows-static
+
+# 2) 编译
 & "D:\visual studio\MSBuild\Current\Bin\MSBuild.exe" "D:\Evil Paper Man\Evil Paper Man.slnx" /p:Configuration=Release /p:Platform=x64 /m
 ```
 
-- 工具集 `v145`、C++20、`/utf-8`、静态 CRT（`MultiThreaded`），和 Evil Luce 一致
+- 三个 app 工程的 `.vcxproj` 里都有 `VcpkgRoot` 属性组：优先读环境变量 `VCPKG_ROOT`，没有就退回 `D:\vcpkg`；库目录自动指向 `installed\x64-windows-static\lib`（Debug 走 `debug\lib`），头文件指向 `installed\x64-windows-static\include`
+- 工具集 `v145`、C++20、`/utf-8`、静态 CRT（`MultiThreaded`）
 - 着色器在编译期由 `dxc.exe` 从 `OutPut\Kernel\HLSL File\vertex.hlsl` 生成到 `x64\Release\shaders\*.cso`
 - **SDL3.dll 必须和 exe 放在同一目录**（已经放好）；静态 CRT 所以不需要 VC_redist
 - 三个 exe 的输出目录都是 `x64\Release`；`Start Game` 引用了 `Evil Paper Man` 只为排序（两边的 `.cso` 写同一目录，并行会抢文件报 MSB8066）
@@ -91,5 +97,12 @@ Evil Paper Man/
 
 ## 已知小问题
 
-- Debug 配置沿用了原工程的库名（`freetyped.lib`、`box2dd.lib` 等），`Library_debug` 里是否齐没实测；Release 是验证过的
+- Debug 配置现在指向 `vcpkg\installed\x64-windows-static\debug\lib`，Release 已实测跑通，Debug 未逐个验证
 - 资源路径有一层 `D:/Evil Paper Man/...` 的绝对兜底（原工程留下的习惯），换盘符或换目录要同步改 `Window.cpp`、`button.cpp`、`InputBox.hpp`、`LoadBox.hpp`
+
+## 授权
+
+- **代码**：MIT，见 `LICENSE`
+- **美术/音频素材**：保留所有权利，见 `LICENSE-ASSETS.md`（防别人直接把素材搬去做别的游戏）
+- 得意黑字体：SIL OFL 1.1，见 `LICENSE-FONT-SmileySans.txt`
+- 第三方库与图标出处：`OutPut/resources/licenses/THIRD_PARTY_NOTICES.txt`
