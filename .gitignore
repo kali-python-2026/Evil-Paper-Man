@@ -1,0 +1,38 @@
+# 构建产物
+x64/
+**/x64/
+Debug/
+Release/
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.iobj
+*.ipdb
+*.exp
+*.tlog
+*.log
+
+# VS 用户态文件
+.vs/
+*.user
+*.aps
+
+# 截图 / 临时验证图（工具脚本保留）
+import/*.jpg
+import/*.png
+import/run_*.txt
+import/*_log.txt
+
+# 注意：下面这些必须留在版本库里
+#   OutPut/Kernel/**            源码与头文件
+#   OutPut/resources/**         字体 / 许可清单 / 以后的素材
+#   OutPut/static Link CRT/**   第三方静态库（184 MB，太大但不方便重下就留着）
+#   SDL3.dll                    运行时必需
+#   import/*.py                 工具脚本
+
+# vcpkg 改为外部安装（D:\vcpkg），仓库里不再带预编译库
+vcpkg_installed/
+OutPut/static Link CRT/
+*.cso
+

@@ -1,0 +1,10 @@
+from PIL import Image
+a=Image.open("D:/Evil Luce/import/df_off.jpg").crop((8,8,760,52)).resize((1504,88),Image.LANCZOS)
+b=Image.open("D:/Evil Luce/import/df_default.jpg").crop((8,8,760,52)).resize((1504,88),Image.LANCZOS)
+s=Image.new("RGB",(1504,180),(0,0,0)); s.paste(a,(0,0)); s.paste(b,(0,92))
+s.save("D:/Evil Luce/import/df_hud.jpg",quality=95)
+box=(760,340,1260,940)
+ia=Image.open("D:/Evil Luce/import/df_off.jpg").crop(box); ib=Image.open("D:/Evil Luce/import/df_default.jpg").crop(box)
+s2=Image.new("RGB",(ia.width*2,ia.height),(0,0,0)); s2.paste(ia,(0,0)); s2.paste(ib,(ia.width,0))
+s2.save("D:/Evil Luce/import/df_cmp.jpg",quality=93)
+print("ok")

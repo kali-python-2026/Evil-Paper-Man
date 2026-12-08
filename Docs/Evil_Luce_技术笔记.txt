@@ -1,0 +1,227 @@
+我去翻了三个真正对口的仓库，并把源码拉下来读了：**lilxyzw/NonToon**（Zlib，"PBR+NPR 合体"就是它的立项目标）、**stalomeow/StarRailNPRShader**（GPL-3.0，仿星铁，已被作者归档但代码完整、注释详细，支持 MMD 模型）、外加 **Unity UTS3**（UCL2.0，商业/动画管线的参考实现）。
+
+一句话概括他们的共识：**"混合"不是把 PBR 和 toon 按百分比 lerp，而是把光照拆成"乘法层"和"加法层"——albedo × ramp 走 NPR，高光/边光走 PBR，再叠上去。** 你现在的 `colN = baseC*shadeTint*(floorC+...)` 加 `*0.18*ramp` 的高光，正好把加法层也塞进了乘法层，所以暗部没有高光。
+
+**1. ramp 是贴图，不是公式——这是两边最一致的**
+
+StarRail 的做法（`CharRenderingHelpers.hlsl`）：ramp 是一张二维图，**u = 阴影因子，v = 材质行号**，一个材质在图上占一行颜色，cool / warm 两套再 lerp：
+
+```hlsl
+return float2(shadow, material + 0.05);   // v 选行
+float3 rampCool = SAMPLE_TEXTURE2D(rampMapCool, sampler_rampCool, rampUV).rgb;
+float3 rampColor = lerp(rampCool, rampWarm, data.rampCoolOrWarm);
+return rampColor * baseColor * light.color * light.distanceAttenuation;
+```
+
+NonToon 一样，`_ShadeGradientIndex` 选行、`uv=(shade, 0.5)` 采样。**关键差别在这**：他们的暗部是"图里写好的颜色"，你的暗部是 `baseC × 0.42`——所以你的 FLOOR 一抬高，暗部就被乘亮了、发粉；他们是换了一行颜色，饱和度、色相都能单独定，永远不会"提灰"。这直接印证你文档 §7 的结论：天花板在贴图侧，不在参数。
+
+**2. 阴影因子不是裸 NoL，是"半兰伯特 + AO 门控 + 阴影图压缩"**
+
+```hlsl
+float NoL01 = NoL * 0.5 + 0.5;
+float shadow = min(1.0, dot(NoL01.xx, 2 * ao.xx));          // 半兰伯特、被 AO 压
+shadow = max(0.001, shadow) * 0.75 + 0.25;                  // 下限 0.25，永远不为 0
+shadow = lerp(0.20, shadow, saturate(shadowAttenuation));   // 阴影图只压到 0.20，不压到黑
+shadow = lerp(0, shadow, step(0.05, ao));                   // AO≈0 的地方恒暗
+shadow = lerp(1, shadow, step(ao, 0.95));                   // AO≈1 的地方恒亮
+```
+
+那个 `*0.75+0.25` 就是他们的"ambient floor"，但它作用在**ramp 的坐标**上，不是乘在最终颜色上——所以不会把你说的"暗部抬成发灰"。第三行的 AO 门控很值得抄：用它把"烘死在贴图里的阴影"和"光照算出的阴影"分开管，而你正是被这两者混在一起困住的。
+
+**3. 细节法线只调制过渡带，不动端点**
+
+NonToon 同时算两个 `N·L`：平滑法线和细节法线，然后
+
+```hlsl
+half NdotL = min(NdotL_N * 0.5 + 0.5, range.y)
+           + (NdotL_Detail - NdotL_N) * (range.y - range.x) * 0.5;
+```
+
+意思是细节只能在 `[range.x, range.y]` 这条过渡带里加减，端点被 `min(..., range.y)` 锁死。这正好回答你担心的"软 toon 会把细节抹平"：**细节不该去改 ramp 本身，只该在过渡带里加扰动**；端点保住了，画面就不会又平又灰。
+
+**4. 高光是加在 ramp 之后的**
+
+NonToon 的最终合成只有三行：
+
+```hlsl
+sd.col.rgb += sd.add;         // 边光，先加
+sd.col.rgb *= sd.lightColor;  // ramp × 光，乘法层
+sd.col.rgb += sd.postadd;     // GGX 高光，最后加，完全不受 ramp 影响
+```
+
+高光走真 GGX（各向异性），而且带一句防闪烁：用 `ddx/ddy` 求法线变化量当 roughness 下限（`dxy/(dxy*5+0.002)*0.5`）。StarRail 不用 GGX，用**阈值化 Blinn-Phong**，软硬度就是 roughness：
+
+```hlsl
+float blinnPhong = pow(max(0.01, NoH), shininess) * attenuation;
+float threshold = 1.03 - lightMap.b;                  // 高光阈值贴图控制
+float specular = smoothstep(threshold - roughness, threshold + roughness, blinnPhong);
+specular *= lightMap.r * intensity;                   // 强度也由贴图控制
+```
+
+两边都同意一件事：**高光不乘 ramp**。你现在的 `*0.18*ramp`，在暗部等于把高光乘了 0.42，暗侧永远没有反光点——这大概是你的角色"不够亮"的一个隐藏来源。
+
+**5. 轮廓光和描边都用"深度差"，不用亮度比**
+
+StarRail 的 rim light 是屏幕空间采样：沿屏幕 X 偏移几个像素取场景 depth，只有"那个点比角色远"才画，宽度按 分辨率 / FOV / 深度 / 模型缩放 一起补偿：
+
+```hlsl
+rimWidth *= _ScaledScreenParams.y;                  // 分辨率无关
+rimWidth *= unity_CameraProjection._m11 / 2.414;     // FOV 无关
+rimWidth *= 10.0 * rsqrt(depth * invModelScale);     // 近大远小
+float intensity = smoothstep(0.12, 0.18, (offsetDepth - depth) * invModelScale);
+```
+
+NonToon 更狠，沿投影法线做 8 步 screen-space march，把"这一像素是不是真轮廓"累加成 0~1 的 `screenrim`，用来遮罩逆光边光和 rim shade。**这条对你特别有用**：你之前放弃"描边随背景亮度自适应"，是因为 bgL 会被镜头噪声污染——这两个项目根本不看背景亮度，只看**深度差**，轮廓在哪一测就知道，噪声无从下手。
+
+几何描边（backface extrusion）的工程细节也很值：
+
+```hlsl
+normalVS.z = -0.1;                                    // 法线朝相机压扁，防描边裂口
+positionVS += normalize(normalVS) * outlineWidth;
+positionVS.z += zOffset * modelScale;                 // 内面往前推，藏住不该有的边
+outlineWidth *= clamp(fixScale * 0.025, 0.04, 0.1);   // FOV/深度补偿，且上下封顶
+```
+
+`normalVS.z = -0.1` 和 `clamp` 上限这两条你现在没有——前者是"描边在凹处断裂"的标准解法，后者防止角色贴近镜头时描边爆成黑边。
+
+**6. 脸：两条路都靠 SDF 阈值图，不靠几何法线**
+
+StarRail 用脸图的 alpha 当阈值，按左右镜像 UV 取，再拿"光在头前向的投影"去比：
+
+```hlsl
+float3 Lp = normalize(L - dot(L, up) * up);           // 先把光压到水平面
+bool isRight = dot(Lp, right) > 0;
+float2 uv2 = isRight ? float2(1 - uv.x, uv.y) : uv;
+float thr = SAMPLE_TEXTURE2D(_FaceMap, sampler_FaceMap, uv2).a;
+float FoL = dot(forward, Lp) * 0.5 + 0.5;
+float3 shadow = lerp(_ShadowColor.rgb, 1, step(1 - thr, FoL) * shadowAtten);
+```
+
+NonToon 给了两种 SDF：type1 用 r/g 双通道（左右各一张阴影边界）和 NdotL 混合；type2 算 `LdotS`、只在光"够侧"的时候才出阴影（`saturate(abs(LdotS)*4-1)`）。**这正面回答了你上一轮的发现**：纯色 albedo 脸没有体积，不是贴图问题，也不是 ramp 问题——是因为脸必须有 SDF 阈值图。两个工业实现都这么做，没人在纯几何法线上做脸。
+
+**7. 两个顺手能抄的小技巧**
+
+- 光方向偏置：NonToon 在算 shade 前 `L = normalize(L + headDir*1.5 + float3(0,1,0))`，把主光朝相机和上方向拽——角色正面永远有光，逆光也不会整张脸黑掉。这就是"角色恒亮于背景"的另一种实现，比调描边靠谱。
+- 多光源不炸：`lightSum.color * lerp(0.5, 1, saturate(rcp(dot(lightSum.color,1))))`，以及附加光用 `CombineColorPreserveLuminance`（保色相、取最大亮度）。你现在只有一个方向光，暂时用不上。
+
+**对照你的 material 9，差距排成这样（按性价比）**
+
+| 现状 | 人家 | 成本 |
+|---|---|---|
+| 解析 ramp + `floorC` 乘子 | ramp 图集，u=shade / v=材质行 | 中：加一张 64×N 的图 + 一次采样，去掉 3 个参数 |
+| 暗部 = base × 0.42 | 暗部 = 图里的颜色 | 同上，是同一改动的副作用 |
+| 高光 `*0.18*ramp` | 高光后加、不乘 ramp | 低：改一行乘法为加法 |
+| 软 ramp 三段 smoothstep | 细节法线只在过渡带 | 低：多传一个平滑法线/或对法线 lerp |
+| 描边 3.4px×k | FOV/深度补偿 + 封顶 + z 前推 | 低：改 width 计算 |
+| 轮廓靠 fresnel | 屏幕空间深度差 | 中：需要一个 depth buffer 可读 |
+| 纯色脸无体积 | SDF 阈值图 | 高：要画/生成一张脸 SDF |
+
+许可上提醒一句：**StarRailNPRShader 是 GPL-3.0，不能把代码抄进闭源工程，只能看思路重写**；NonToon 是 Zlib，可以商用但需保留署名；UTS3 是 UCL2.0，看文档比看代码安全。
+
+如果要往下走，我建议先动**低成本的这两条**：高光从乘法层挪到加法层、描边宽度加 FOV/深度补偿和封顶。这两条不改数据结构、不碰默认路径，一个下午能拍完 A/B。ramp 图集那条要动 `PsConstants` 和贴图加载，值得做，但得单独立项。要不要我先把前两条按 material 9 写成可直接编译的改法？
+
+
+
+
+是，会收敛，但不是线性的：到“轮廓错位 ≤1~2 px”这个程度之后，再细分也看不出收益。而且，**交叉溶解不等于旋转**，这是这件事真正的关键问题。
+
+**先把“需要多少档”算清楚**
+
+在正交投影下，躯干绕 Y 轴转 Δθ，投影半宽会按 R·(1−cos Δθ) 收缩。露切肩宽约 220 px（640 cell 版），R≈110：
+
+| 步长 | 相邻两档的轮廓错位 | 观感 |
+|---|---|---|
+| 18° | 5.4 px | 描边处能看到两条外轮廓组成的模糊带 |
+| 15° | 3.7 px | 勉强可见，动起来能看见 |
+| 12° | 2.4 px | 基本看不出 |
+| 9° | 1.4 px | 看不出来 |
+
+所以你说“越细越平滑”是对的，但转折点在 **12° 左右**，18° 还差一点。另外提醒一句：你现有的 0°/45°/90° 里，**45° 不在 18° 网格上**（18/36/54/72 都绕开 45）。改用 **15° 网格（0/15/30/45/60/75/90，共 7 张）**，可以直接复用已有的 45°，错位还从 5.4 降到 3.7 px。用 22.5° 网格（5 张）错位 8.4 px，偏大。
+
+显存完全不用省心：一张 atlas（3 部件）320 cell 是 2.46 MB，7 档 = **17 MB**；640 cell 是 59 MB。真正的成本是美术工时——每一档都要和相邻档**逐像素对得上描边宽度**。
+
+**第二个问题：渐变会带来哪些问题，以及如何解决**
+
+直接把两张 RGBA 做 lerp 是最差的做法，会出三样问题：
+
+1. **轮廓变半透明**。两张图的轮廓只在边缘带错开 4~5 px，那段区域 alpha 只有 0.5，描边一下变淡、透视感变成“发虚”。
+   → 修改方法：**alpha 取 max，颜色才 lerp**。即 `out.a = max(a0,a1)`，覆盖按并集算，颜色只在两张都覆盖的内部做插值。这一条能把“重影”从“两个半透明人”变成“一个实心人 + 一点点轮廓抖动”，在色块风格上几乎看不出差异。
+2. **straight alpha 边缘偏色**。atlas 是直通 alpha + 1 px 软边，直接 lerp RGB 会把透明区的背景色混进边缘，出现细亮边/暗边。安全做法是先预乘再 lerp 再反预乘；你的图是纯色+透明底，实际只有边缘 1 px 受影响，可以先不处理，但知道有这个账。
+3. **描边叠加**。两档的描边相位对不齐时，插值区的描边会“双份”——内侧变粗、外侧变淡。这是美术约束，不是代码能救的：相邻档的描边必须同宽同色。
+
+**对露切的建议**
+
+- 手、绶带**继续走分件几何旋转**（你现在就是这样），那部分天然无重影，压根不需要多视角贴图。
+- 只有“整体身形朝向”用多视角：15° 网格 + `alpha=max / color=lerp`，shader 侧就是多一组 `pdRectB` 加一个 `pdBlend` 权重，每帧多一次 atlas 采样（你只有 4 顶点×3 层，成本可忽略）。
+- 想要“饥荒那种硬切”也行——硬切在 15° 网格上其实观感不差，因为角色小、动作快；渐变主要救的是**镜头停下来时的静止角度**。
+
+要不要我先把 shader 那套 `pdRectA/pdRectB + 权重` 写出来（默认关，`LUCE_PD_BLEND` 打开），你只要补图就能直接看效果？
+
+
+
+已经改完并实测通过。你提出的“进游戏时释放、回菜单时启用两个线程重新解码”，我按更省内存的版本落地：**常驻 4 个帧槽的环形缓冲 + 常驻解码线程**，内存从 302 MB 降到 14 MB，回菜单还没有等待。
+
+**原因**：82 帧全部驻留本来就只是 `std::vector<ImageData>` 一直保留到进程退出；GPU 侧早就是单张纹理。所以不需要“释放后重新解码 82 张”，只需要让解码线程跟在播放位置后面向前解，槽满就挂起。
+
+**实测对比（同一 exe，进程 WS、Private 与 HUD 读数）**
+
+| 阶段 | 改造前 | 改造后 |
+| --- | --- | --- |
+| 菜单 t=3s | WS 505 MB / Private 623 MB | **WS 234.8 MB / Private 359.0 MB** |
+| 菜单 t=10s | 491 MB | 234.5 MB |
+| 进游戏 +6s | HUD RAM 487~502 MB | **HUD RAM 216.15 MB** |
+| ESC 回菜单 +2.5s | — | WS 238.1 MB，动画恢复 |
+
+菜单期净省约 **270 MB**，进游戏后再省掉那 302 MB 帧缓存。回菜单两帧差 5.86（>0.5，说明还在播放），日志有 `[menu] 回主菜单：首帧已恢复`。
+
+**改了四处**
+
+1. `MenuPlayer` 换成 `slot[4]` / `slotFor[4]` / `produced` / `used` / `frameCv`；解码线程 `n % frameLimit` 循环取图，`produced-used<4` 才允许继续解。
+2. 新增 `PullMenuFrame()`：拿到就 memcpy + 贴 9 个图标；**没解出来就保持上一张**，不闪不卡。
+3. `PauseMenuPlayer()` 接到 `goto main_game` 前（join 线程 + 清 4 槽，14 MB 归还）；`ResumeMenuPlayer()` 接到 `main_menu:` 标签（重解第 1 帧 ≈15 ms，幂等，启动时空转）。
+4. `ReleaseMenuPlayer()` 改成**先 join 再 swap**——原来那个顺序在有线程时会直接构成数据竞争。
+
+`composite`（3.7 MB）暂停时不清，所以回菜单那 15 ms 是上一帧静帧，不黑屏。
+
+文档已补 §21（含复现命令 `menu_mem.py` / `menu_round.py`）。
+
+
+
+不建议把「三渲二混合管线 + 基础色贴图」当成树的默认方案。这套组合在角色上很有效，因为角色的贴图承载的是**本来就存在于 2D 稿上的信息**（布料花纹、眼白高光、纹样分区）；而树的观感几乎全部来自**剪影和色块分层**，贴图在这里多半是负资产。分三点说。
+
+**一、为什么树不适合走 base color 贴图为主**
+
+贴图是「高频噪声」，动漫树是「低频色块」。写实树皮纹理一旦铺满整棵树，明暗再被 Ramp 压成 2~3 阶，结果就是**脏**：色阶边界被噪声打碎，缩放到远景还会闪烁发亮斑。
+
+树也是天然的大批量实例化资产（几十上百棵）。每棵一张不同贴图，就等于放弃材质合批；而用同一个 shader、靠顶点色和实例数据传色，反而能得到最「动画片」的整片森林。
+
+**二、混合管线里该保留什么、该砍什么**
+
+保留的部分，是这三类本来就属于平面绘画的信息：
+
+- **Alpha 剪影**：叶簇 card 的镂空形状，这是树最核心的「画出来」的部分，比任何颜色都重要。用 clip 或 dithered，不要半透明混合，否则会有白边和排序问题。
+- **手绘渐变**：把叶簇内部的明暗渐变直接烘焙进顶点色或 UV，让 Ramp 只需要负责整体色阶，而不是把渐变再压一次。
+- **材质分区 ID**：树皮和叶、嫩枝和老枝的区分，一个 ID 通道就够了（也可以直接画在 Ramp 的 UV 里）。
+
+该砍掉的，是写实 albedo、法线噪声凹凸、粗糙度贴图。树皮靠 Ramp 的暗阶处理，不靠贴图。
+
+**三、真正决定动漫感的三个环节（顺序比贴图重要得多）**
+
+1. **色阶台阶数**。叶簇 3 阶（受光、中间调、影）足够，树干 2 阶。阶数一多就变厚涂，不再是赛璐璐。
+2. **阴影当作色块，而不是光照结果**。不要指望实时软阴影盖出树冠的体积，那会把树冠打得像一团脏东西。正确做法是：树冠底部塞一块**手绘 AO 暗块**（顶点色往下渐暗），Ramp 的影阶统一偏一个固定色相（比如冷紫），让阴影是可读的形状。
+3. **逆光和边缘光**。这是动漫树出效果最快的一招：用 fresnel 或者「法线朝向 vs 视线」做 mask，只在树冠外缘给一层亮色，再加一点暖色 rim。这一层基本能撑起整棵树的情绪。
+
+**描边要分对象处理**：树干和主枝是平滑连续网格，反向外扩（inverted hull）描边干净可用；叶簇 card 上千片，hull 描边会爆边、穿插、在远景糊成一团，建议走**后处理描边**（深度 + 法线缓冲的边缘检测），或者干脆不描边，靠剪影对比和色块边界自己贴出轮廓。
+
+---
+
+落到 Luce 上，可以分三级实现：
+
+- 近景主树：树干 2 阶 + hull 描边，叶簇 3 阶 + card + 后处理描边 + 逆光层
+- 中景树：去掉描边，叶簇减到 2 阶，加一点雾化 tint
+- 远景林：纯剪影双色（天光 tint + 地面反射 tint），不做明暗
+
+如果你愿意，我可以把这三级写成一个具体的节点/Ramp 参数表，直接对着你现有的 Ramp 图集去配——你现在的 Ramp 是几阶、有没有做色相偏移通道？
+
+
+要不要我接着把这套 "实体网格 + 纯色 tint + 2 阶 + 单道墨线" 做成一个通用的 `material 15` 家族（石头、木头、陶罐、铁件都用它，各自只换 tint 和 ramp 阶数），这样后面堆场景时就不用每样都加新材质 ID 了

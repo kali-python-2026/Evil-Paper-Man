@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>18.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{7c9e1a42-5b6d-4f83-a1c7-2d3e4f5a6b71}</ProjectGuid>
+    <RootNamespace>EvilPaperMan</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0.28000.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <PropertyGroup>
+    <SolutionDir Condition="'$(SolutionDir)' == ''">$(MSBuildThisFileDirectory)..\</SolutionDir>
+  </PropertyGroup>
+  <!-- 第三方库改走 vcpkg（x64-windows-static 三元组），仓库里不再带 184 MB 预编译库。
+       VCPKG_ROOT 环境变量优先，没设就退回 D:\vcpkg。 -->
+  <PropertyGroup>
+    <VcpkgRoot Condition="'$(VCPKG_ROOT)' != ''">$(VCPKG_ROOT)</VcpkgRoot>
+    <VcpkgRoot Condition="'$(VcpkgRoot)' == ''">D:\vcpkg</VcpkgRoot>
+    <VcpkgTriplet>x64-windows-static</VcpkgTriplet>
+    <VcpkgInclude>$(VcpkgRoot)\installed\$(VcpkgTriplet)\include</VcpkgInclude>
+    <VcpkgLib Condition="'$(Configuration)' == 'Debug'">$(VcpkgRoot)\installed\$(VcpkgTriplet)\debug\lib</VcpkgLib>
+    <VcpkgLib Condition="'$(Configuration)' != 'Debug'">$(VcpkgRoot)\installed\$(VcpkgTriplet)\lib</VcpkgLib>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(VcpkgInclude);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(VcpkgLib);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>SDL3_mixer-static.lib;SDL3_ttf-static.lib;SDL3_image-static.lib;SDL3_net-static.lib;SDL3-static.lib;freetyped.lib;libpng16d.lib;brotlidec.lib;brotlicommon.lib;box2dd.lib;fmtd.lib;bz2d.lib;zsd.lib;user32.lib;gdi32.lib;winmm.lib;imm32.lib;ole32.lib;oleaut32.lib;version.lib;uuid.lib;advapi32.lib;setupapi.lib;shell32.lib;dinput8.lib;hid.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Manifest>
+      <EnableSegmentHeap>true</EnableSegmentHeap>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(VcpkgInclude);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(VcpkgLib);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>SDL3_mixer-static.lib;SDL3_ttf-static.lib;SDL3_image-static.lib;SDL3_net-static.lib;SDL3-static.lib;freetype.lib;libpng16.lib;brotlidec.lib;brotlicommon.lib;box2d.lib;fmt.lib;bz2.lib;zs.lib;user32.lib;gdi32.lib;winmm.lib;imm32.lib;ole32.lib;oleaut32.lib;version.lib;uuid.lib;advapi32.lib;setupapi.lib;shell32.lib;dinput8.lib;hid.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <Manifest>
+      <EnableSegmentHeap>true</EnableSegmentHeap>
+    </Manifest>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Evil Paper Man.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Common\Common.vcxproj">
+      <Project>{0a7d5c1e-3f2b-4c8d-9e6a-1b2c3d4e5f60}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <ItemGroup>
+    <CustomBuild Include="..\OutPut\Kernel\HLSL File\vertex.hlsl">
+      <FileType>Document</FileType>
+      <Command>if not exist "$(OutDir)shaders" mkdir "$(OutDir)shaders"
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tvs_6_0 -E"vs_main" -Fo"$(OutDir)shaders\vertex.cso" "%(FullPath)" || exit /b 1
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tps_6_0 -E"ps_main" -Fo"$(OutDir)shaders\pixel.cso" "%(FullPath)" || exit /b 1
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tvs_6_0 -E"vs_shadow" -Fo"$(OutDir)shaders\shadow_vs.cso" "%(FullPath)" || exit /b 1
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tps_6_0 -E"ps_shadow" -Fo"$(OutDir)shaders\shadow_ps.cso" "%(FullPath)" || exit /b 1
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tvs_6_0 -E"vs_outline" -Fo"$(OutDir)shaders\outline_vs.cso" "%(FullPath)" || exit /b 1
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tps_6_0 -E"ps_outline" -Fo"$(OutDir)shaders\outline_ps.cso" "%(FullPath)" || exit /b 1
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tps_6_0 -E"ps_outline_bright" -Fo"$(OutDir)shaders\outline_bright_ps.cso" "%(FullPath)" || exit /b 1
+"$(WindowsSdkDir)bin\$(WindowsTargetPlatformVersion)\x64\dxc.exe" -nologo -Tps_6_0 -E"ps_spa" -Fo"$(OutDir)shaders\spa_ps.cso" "%(FullPath)" || exit /b 1</Command>
+      <Message>%(Identity)</Message>
+      <Outputs>$(OutDir)shaders\vertex.cso;$(OutDir)shaders\pixel.cso;$(OutDir)shaders\shadow_vs.cso;$(OutDir)shaders\shadow_ps.cso;$(OutDir)shaders\outline_vs.cso;$(OutDir)shaders\outline_ps.cso;$(OutDir)shaders\outline_bright_ps.cso;$(OutDir)shaders\spa_ps.cso;%(Outputs)</Outputs>
+      <AdditionalInputs>%(FullPath);%(AdditionalInputs)</AdditionalInputs>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="Evil Paper Man.rc" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>
