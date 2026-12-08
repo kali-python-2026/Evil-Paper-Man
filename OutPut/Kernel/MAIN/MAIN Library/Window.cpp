@@ -352,6 +352,59 @@ namespace
         return img;
     }
 
+    // ---------------- 齿轮占位图标（SET.png 缺失时用） ----------------
+    // 和主菜单那 9 张图标同规格：256×256 RGBA，白色 + alpha 遮罩。
+    // 交给 SDL5::BuildMenuButtonTextures 走"平时只有白色剪影、悬停浮出淡蓝底板"那套烘焙，
+    // 所以本仓不带美术素材时，游戏内右上角的齿轮照样看得见、点得着。
+    ImageData MakeGearIcon(int size = 256)
+    {
+        ImageData img;
+        img.width = size;
+        img.height = size;
+        img.channels = 4;
+        img.pixels.assign((size_t)size * (size_t)size * 4u, 0);
+
+        const float cx = (float)size * 0.5f;
+        const float cy = (float)size * 0.5f;
+        const float rHub   = (float)size * 0.135f;   // 中心孔半径
+        const float rBody  = (float)size * 0.300f;   // 轮盘半径
+        const float rTooth = (float)size * 0.445f;   // 齿尖半径
+        const float kTeeth = 8.0f;                   // 8 个齿
+        const float kTwoPi = 6.2831853f;
+        const int S = 3;                             // 每像素 3×3 超采样，抗锯齿
+
+        for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x)
+        {
+            int cov = 0;
+            for (int sy = 0; sy < S; ++sy)
+            for (int sx = 0; sx < S; ++sx)
+            {
+                const float px = (float)x + ((float)sx + 0.5f) / (float)S - cx;
+                const float py = (float)y + ((float)sy + 0.5f) / (float)S - cy;
+                const float r = std::sqrt(px * px + py * py);
+
+                if (r < rHub) continue;                      // 中心孔：透明
+                if (r <= rBody) { ++cov; continue; }         // 轮盘：实心
+                if (r > rTooth) continue;                    // 齿外：透明
+
+                // 齿：把一圈切成 kTeeth 等分，每份中间 40% 是齿（两边留空当齿槽）
+                const float t = std::atan2(py, px) / (kTwoPi / kTeeth);
+                const float f = t - std::floor(t);
+                if (f < 0.30f || f > 0.70f) continue;
+                ++cov;
+            }
+            if (cov == 0) continue;
+
+            uint8_t* p = img.pixels.data() + ((size_t)y * (size_t)size + (size_t)x) * 4u;
+            p[0] = 255;
+            p[1] = 255;
+            p[2] = 255;
+            p[3] = (uint8_t)std::clamp((float)cov / (float)(S * S) * 255.0f, 0.0f, 255.0f);
+        }
+        return img;
+    }
+
     // ---------------- 设置页（齿轮图标打开）：文字层缓存 + 每帧混合 ----------------
     // 文字用 SDL_ttf 光栅化成贴图再 blit 到透明画布上（和 "Hello world" 那条路径完全一样），
     // 只构建一次，尺寸变了才重建；每帧只需要把这张画布 alpha 混合到菜单帧上。
@@ -2776,6 +2829,7 @@ main_menu:
             g_menuUiHidden = false;   // 回主菜单时界面自动恢复，别让玩家带着"空屏"回来
 
             // 右上角的"设置"按钮：把 SET.png 按同一套烘成正常 / 悬停两张 256px 方图
+            // 本仓不带美术素材（SET.png 不存在），这时退回程序化齿轮，别让按钮整枚消失
             if (!M_setTexNormal)
             {
                 const std::string setCandidates[] =
@@ -2788,35 +2842,34 @@ main_menu:
                 for (const std::string& c : setCandidates)
                     if (std::filesystem::exists(c)) { setPath = c; break; }
 
-                if (setPath.empty())
+                ImageData setImg;
+                if (!setPath.empty())
                 {
-                    SDL_Log("[button] 找不到 SET.png，右上角设置按钮不显示");
-                }
-                else
-                {
-                    ImageData setImg = EnGine::LoadImageRGBA(setPath.c_str());
+                    setImg = EnGine::LoadImageRGBA(setPath.c_str());
                     if (setImg.pixels.empty())
-                    {
                         SDL_Log("[button] SET.png 解码失败: %s", setPath.c_str());
-                    }
-                    else
-                    {
-                        SDL5::MenuButton setBtn;
-                        setBtn.name = "SET";
-                        setBtn.path = setPath;
-                        setBtn.iconPixels = std::move(setImg.pixels);
-                        setBtn.iconW = setImg.width;
-                        setBtn.iconH = setImg.height;
-
-                        // 这枚是彩色/线稿图标，保留原图颜色（不染成白色剪影）
-                        if (SDL5::BuildMenuButtonTextures(M_GPUDevice_Pointer, setBtn,
-                            M_setTexNormal, M_setTexHover, 256, true))
-                            SDL_Log("[button] 设置按钮已烘成屏幕纹理（256px，%dx%d 图标）",
-                                setBtn.iconW, setBtn.iconH);
-                        else
-                            SDL_Log("[button] 设置按钮纹理生成失败（SET.png 没载入？）");
-                    }
                 }
+                if (setImg.pixels.empty())
+                {
+                    if (!setPath.empty()) SDL_Log("[button] SET.png 用不了，改用程序化齿轮占位");
+                    else                  SDL_Log("[button] 找不到 SET.png，右上角设置按钮改用程序化齿轮占位");
+                    setImg = MakeGearIcon(256);
+                }
+
+                SDL5::MenuButton setBtn;
+                setBtn.name = "SET";
+                setBtn.path = setPath;
+                setBtn.iconPixels = std::move(setImg.pixels);
+                setBtn.iconW = setImg.width;
+                setBtn.iconH = setImg.height;
+
+                // 真 PNG 保留原图颜色（可能是彩色/线稿图标）；程序化齿轮是白剪影，走统一染色
+                if (SDL5::BuildMenuButtonTextures(M_GPUDevice_Pointer, setBtn,
+                    M_setTexNormal, M_setTexHover, 256, !setPath.empty()))
+                    SDL_Log("[button] 设置按钮已烘成屏幕纹理（256px，%dx%d 图标，%s）",
+                        setBtn.iconW, setBtn.iconH, setPath.empty() ? "程序化齿轮" : setPath.c_str());
+                else
+                    SDL_Log("[button] 设置按钮纹理生成失败（SET.png 没载入？）");
             }
             M_setVisible = (M_setTexNormal != nullptr);
 

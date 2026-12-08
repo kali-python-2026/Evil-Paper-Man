@@ -4310,8 +4310,10 @@ inline void RenderFrame
         // ===== 头像右边的三条圆角状态条（粉 / 渐青 / 棕，黑边 + 倒角）=====
         // 位置全跟着头像走：左边 = 头像左边缘(屏宽 2%) + 头像宽 + 屏宽 1.2% 的空隙；
         // 竖直和头像居中。位图按 1080p 烘，这里按 swapH/1080 等比缩放，换分辨率不会错位。
+        // 头像贴图缺失（本仓不带 Desktop/Luce.png）时也照画：位置退回屏幕左上角 2% 处，
+        // 不再跟着头像右边缘走 —— 三条状态条单独也能看见，不用等美术素材到位。
+        const bool hasHead = g_desktopTexture[0] && g_desktopW[0] > 0 && g_desktopH[0] > 0;
         if (g_topBarsTexture && g_topBarsW > 0 && g_topBarsH > 0 &&
-            g_desktopTexture[0] && g_desktopW[0] > 0 && g_desktopH[0] > 0 &&
             geom[20].vbuf && geom[20].ibuf && geom[20].indexCount && EnGine::g_albedoSampler)
         {
             SDL_GPUTextureSamplerBinding barBinding{};
@@ -4325,11 +4327,13 @@ inline void RenderFrame
             SDL_BindGPUIndexBuffer(renderPass, &barIb, SDL_GPU_INDEXELEMENTSIZE_32BIT);
 
             const float barScale = (float)swapH / 1080.0f;              // 位图是 1080p 的像素
-            const float headH = (float)swapH * 0.10f;                   // 和桌面头像同一套尺寸
-            const float headW = headH * ((float)g_desktopW[0] / (float)g_desktopH[0]);
+            const float headH = hasHead ? (float)swapH * 0.10f : 0.0f;  // 和桌面头像同一套尺寸
+            const float headW = hasHead ? headH * ((float)g_desktopW[0] / (float)g_desktopH[0]) : 0.0f;
             const float barsW = (float)g_topBarsW * barScale;
             const float barsH = (float)g_topBarsH * barScale;
-            const float leftPx = (float)swapW * 0.02f + headW + (float)swapW * 0.012f;
+            const float leftPx = hasHead
+                ? (float)swapW * 0.02f + headW + (float)swapW * 0.012f  // 正常：贴头像右边缘
+                : (float)swapW * 0.02f;                                 // 没头像：直接靠左上角 2%
             // 竖直不再和头像居中，改成顶端贴着头像上沿往下让 10%（1080p 下 ≈10.8px），
             // 也就是整组比原来的居中位置上移了约 (headH - barsH)*0.5 - headH*0.1 ≈ 11.7px。
             // 想让三条条更靠上 / 更靠下，就调 kBarTopInset：0 = 与头像上沿齐平，0.5 = 回到居中。
