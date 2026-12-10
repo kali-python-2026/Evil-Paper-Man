@@ -60,7 +60,7 @@ D:\vcpkg\vcpkg install sdl3 sdl3-image sdl3-ttf sdl3-mixer sdl3-net freetype lib
 | 没搬 | 原因 |
 | --- | --- |
 | 主菜单 82 帧动画（`resources/Animation/*.png`） | 疑似动画截帧，来源与授权都无法证明 |
-| 主菜单 14 张图标（`resources/Desktop/*.png`） | 10 张来自 Flaticon 免费档（须署名、不得再分发图标本身），`Luce.png` 为《转生重骑士》角色，`SET/6/12` 来源不明 |
+| 主菜单 14 张图标（老工程的 `resources/Desktop/*.png`） | 10 张来自 Flaticon 免费档（须署名、不得再分发图标本身），`Luce.png` 为《转生重骑士》角色，`SET/6/12` 来源不明。**本工程现用的 9 张是作者自绘的 1000×1000（`crossedeye/gamepad/gift/settings/shoppingcart/signoutalt/undoalt` 等），与 Flaticon 无关**，见 `THIRD_PARTY_NOTICES.txt` 的「UI 图标」段 |
 | 八重神子模型与纹理（`meshes/yae.Model`、`yae_spa.Model`、`textures/yae_*`） | 《原神》角色 MMD 模型，miHoYo 版权，商业发行绝对不能用 |
 | 全部地形/角色贴图（`textures/*`） | 来源未逐张核实，统一不搬；引擎自带程序化兜底 |
 | 音乐（`resources/Music/MAIN.wav`） | 来源不明的 BGM |
